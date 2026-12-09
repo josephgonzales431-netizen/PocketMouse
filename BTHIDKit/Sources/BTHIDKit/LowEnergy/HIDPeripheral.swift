@@ -17,7 +17,8 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     @Published public private(set) var batteryLevel: UInt8 = 100
 
     public var hasInputSubscribers: Bool {
-        subscribedCentrals.contains { id, characteristics in
+        guard state == .poweredOn, isHIDServiceAdded else { return false }
+        return subscribedCentrals.contains { id, characteristics in
             !inactiveCentrals.contains(id) &&
                 (characteristics.contains(GATT.report) ||
                  characteristics.contains(GATT.bootMouseInputReport) ||
@@ -100,6 +101,51 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         isAdvertising = false
     }
 
+    /// Reconcile the app's cached subscription state with the system's actual GATT subscribers.
+    /// Returns false if the host must establish a new subscription.
+    @discardableResult
+    public func refreshInputSubscriptions() -> Bool {
+        guard state == .poweredOn, isHIDServiceAdded else { return false }
+        var subscriptions: [UUID: Set<CBUUID>] = [:]
+        var objects: [UUID: CBCentral] = [:]
+        let inputChars = charsByReport.filter { $0.key.type == .input }.map { $0.value }
+        let chars = inputChars + [bootMouseInputChar, bootKeyboardInputChar, batteryLevelChar].compactMap { $0 }
+        for char in chars {
+            for central in char.subscribedCentrals ?? [] {
+                subscriptions[central.identifier, default: []].insert(char.uuid)
+                objects[central.identifier] = central
+            }
+        }
+        let previouslyConnected = hasInputSubscribers
+        centralObjects = objects
+        if subscribedCentrals != subscriptions { subscribedCentrals = subscriptions }
+        connectedCentrals = Set(objects.keys)
+        inactiveCentrals.formIntersection(connectedCentrals)
+        if !hasInputSubscribers {
+            pendingBroadcasts.removeAll()
+            cachedReports = identity.seedReports
+        } else if !previouslyConnected {
+            releaseAllInputs()
+        }
+        return hasInputSubscribers
+    }
+
+    /// Retry discovery without forgetting the host, changing the HID report map or clearing pairing.
+    public func retryInputConnection() {
+        guard state == .poweredOn, isHIDServiceAllowed, !isInputPaused else { return }
+        if refreshInputSubscriptions() { return }
+        if !isHIDServiceAdded {
+            installServices()
+            return
+        }
+        pManager?.stopAdvertising()
+        isAdvertising = false
+        startAdvertisingNow()
+        // A service change can prompt a host with a cached GATT database to rediscover services.
+        serviceChangedArmed = false
+        scheduleServiceChanged()
+    }
+
     public func promptPowerAlert() {
         guard state != .poweredOn else { return }
         _resetForRestart()
@@ -179,7 +225,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     private func _cycleServiceChangedIfUnsubscribed() {
-        guard subscribedCentrals.isEmpty else { return }
+        guard state == .poweredOn, isHIDServiceAllowed, !isInputPaused, !hasInputSubscribers else { return }
         _cycleServiceChanged()
     }
 
@@ -463,14 +509,33 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         state = peripheral.state
         _trace("CB state -> \(peripheral.state.rawValue)")
-        if peripheral.state == .poweredOn, isHIDServiceAllowed, !isHIDServiceAdded {
-            installServices()
+        if peripheral.state == .poweredOn, isHIDServiceAllowed {
+            if isHIDServiceAdded { startAdvertisingNow() } else { installServices() }
         }
         if peripheral.state != .poweredOn {
             isAdvertising = false
             pendingBroadcasts.removeAll()
             cachedReports = identity.seedReports
             isReadyToSendNotification = true
+            subscribedCentrals.removeAll()
+            connectedCentrals.removeAll()
+            centralObjects.removeAll()
+            inactiveCentrals.removeAll()
+            profile.disconnect()
+            // Services need to be republished after the system Bluetooth stack resets.
+            if peripheral.state == .resetting || peripheral.state == .poweredOff {
+                isHIDServiceAdded = false
+                batteryServiceObj = nil
+                deviceInfoServiceObj = nil
+                hidServiceObj = nil
+                serviceChangedObj = nil
+                serviceChangedArmed = false
+                batteryLevelChar = nil
+                bootMouseInputChar = nil
+                bootKeyboardInputChar = nil
+                bootKeyboardOutputChar = nil
+                charsByReport.removeAll()
+            }
         }
     }
 
@@ -478,6 +543,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         if let error {
             log.error("didAddService(\(service.uuid)) error: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
+            return
         }
         switch service.uuid {
         case GATT.batteryService:
@@ -490,7 +556,10 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
             peripheral.add(hid)
         case GATT.hidService:
             isHIDServiceAdded = true
-            startAdvertisingNow()
+            if isHIDServiceAllowed && !isInputPaused {
+                startAdvertisingNow()
+                scheduleServiceChanged()
+            }
         default:
             break
         }

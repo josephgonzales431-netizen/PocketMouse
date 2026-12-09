@@ -22,6 +22,8 @@ struct PocketMouseHome: View {
     @AppStorage("pmWorkMode") private var workMode = false
     @AppStorage("pmTutorialSeen") private var tutorialSeen = false
     @State private var resumeAfterBackground = false
+    @State private var retryGeneration = 0
+    @State private var recoveryTimedOut = false
     @State private var batteryLevel: Float = -1
     @State private var help = false
     @State private var dragMode = false
@@ -71,7 +73,7 @@ struct PocketMouseHome: View {
         .alert("Pair your computer", isPresented: $help) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Keep PocketMouse open. On your Chromebook, open Bluetooth settings, select Pair new device, and choose the name shown in Preferences. Pause control before disconnecting.")
+            Text("Keep PocketMouse open. If your computer still shows Connected but the app does not, disconnect and reconnect PocketMouse in your computer’s Bluetooth settings. Only forget and pair again if reconnecting fails. Pause control before disconnecting.")
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -81,6 +83,20 @@ struct PocketMouseHome: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
             batteryLevel = UIDevice.current.batteryLevel
+        }
+        .task(id: retryGeneration) {
+            recoveryTimedOut = false
+            // Give iOS and the computer time to restore a paired HID subscription on cold launch.
+            for attempt in 0..<3 {
+                do { try await Task.sleep(nanoseconds: attempt == 0 ? 2_000_000_000 : 3_000_000_000) }
+                catch { return }
+                guard !Task.isCancelled, phase == .active, !bluetooth.isInputPaused else { return }
+                if bluetooth.refreshInputSubscriptions() { return }
+                bluetooth.retryInputConnection()
+            }
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+            guard !Task.isCancelled, phase == .active, !bluetooth.isInputPaused else { return }
+            recoveryTimedOut = !bluetooth.refreshInputSubscriptions()
         }
         .onChange(of: awake) { UIApplication.shared.isIdleTimerDisabled = $0 }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -95,14 +111,15 @@ struct PocketMouseHome: View {
                 }
             } else if resumeAfterBackground {
                 resumeAfterBackground = false
-                if autoResume { bluetooth.start(); bluetooth.releaseAllInputs() }
+                if autoResume { bluetooth.start(); bluetooth.releaseAllInputs(); retryGeneration += 1 }
             }
         }
         .onChange(of: bluetooth.isInputPaused) { paused in
             if paused { panel = nil; resetDrag(); scrollOffset = 0; remainder = 0 }
         }
         .onChange(of: connected) { active in
-            if !active { panel = nil; resetDrag(); bluetooth.releaseAllInputs() }
+            if !active { panel = nil; resetDrag(); bluetooth.releaseAllInputs(); retryGeneration += 1 }
+            else { recoveryTimedOut = false }
         }
     }
 
@@ -115,7 +132,7 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 05").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(.white.opacity(0.55))
+                Text("WIRELESS CONTROL / 06").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(.white.opacity(0.55))
             }
             Spacer(minLength: 0)
             if batteryLevel >= 0 {
@@ -134,11 +151,12 @@ struct PocketMouseHome: View {
     }
 
     private var connection: some View {
+        VStack(spacing: 8) {
         HStack(spacing: 10) {
             Circle().fill(ready ? palette.accent : .orange).frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 3) {
-                Text(ready ? "Ready to control" : (bluetooth.isInputPaused ? "Control paused" : "Pair your computer")).font(.subheadline.bold()).lineLimit(1)
-                Text(ready ? "Bluetooth HID" : (bluetooth.isAdvertising ? "Discoverable" : "Start to reconnect")).font(.caption2).foregroundColor(.white.opacity(0.6))
+                Text(ready ? "Ready to control" : (bluetooth.isInputPaused ? "Control paused" : (recoveryTimedOut ? "Connection not restored" : "Connecting…"))).font(.subheadline.bold()).lineLimit(1)
+                Text(ready ? "Bluetooth HID" : (bluetooth.isInputPaused ? "Tap Resume or Reconnect" : (recoveryTimedOut ? "Check computer Bluetooth" : "Waiting for Bluetooth HID"))).font(.caption2).foregroundColor(.white.opacity(0.6))
             }
             Spacer(minLength: 0)
             Button {
@@ -149,16 +167,24 @@ struct PocketMouseHome: View {
                 } else {
                     bluetooth.start()
                     bluetooth.releaseAllInputs()
-                    if !connected { help = true }
+                    bluetooth.retryInputConnection()
+                    retryGeneration += 1
                 }
                 Haptics.tap()
             } label: {
-                Label(ready ? "Pause" : (connected ? "Resume" : "Connect"), systemImage: ready ? "pause.fill" : "antenna.radiowaves.left.and.right")
+                Label(ready ? "Pause" : (connected ? "Resume" : "Reconnect"), systemImage: ready ? "pause.fill" : "antenna.radiowaves.left.and.right")
                     .font(.caption.bold())
                     .padding(.horizontal, 13).padding(.vertical, 11)
                     .foregroundColor(ready ? .white : .black)
                     .background(ready ? Color.red.opacity(0.76) : palette.accent, in: Capsule())
             }.buttonStyle(.plain)
+        }
+        if recoveryTimedOut && !connected && !bluetooth.isInputPaused {
+            Button { help = true } label: {
+                Label("Still not connected? Pairing help", systemImage: "questionmark.circle")
+                    .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).foregroundColor(palette.accent)
+        }
         }
         .padding(12)
         .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20))
@@ -412,7 +438,7 @@ struct PocketMouseHome: View {
                     Text("Bluetooth name: \(bluetooth.localName)").font(.subheadline)
                     Text("Backgrounding pauses control. Optional resume restarts advertising when you return; manual Pause stays paused. Pause before disconnecting from your computer.").font(.caption).foregroundColor(.secondary)
                     Link("Source code & original project attribution", destination: URL(string: "https://github.com/josephgonzales431-netizen/PocketMouse")!).font(.footnote)
-                    Text("PocketMouse 0.5.0 · Personal test build").font(.caption2).foregroundColor(.secondary)
+                    Text("PocketMouse 0.5.1 · Personal test build").font(.caption2).foregroundColor(.secondary)
                 }.padding(22)
             }
             .navigationTitle("Preferences").navigationBarTitleDisplayMode(.inline)
