@@ -18,8 +18,8 @@ settings:
     ENABLE_PREVIEWS: YES
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ""
-    MARKETING_VERSION: "0.0.4"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
 
 packages:
   BTHIDKit:
@@ -44,7 +44,7 @@ targets:
       - package: BTHIDKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.jqssun.btremote
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.josephgonzales431.pocketmouse
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: BTRemote/Info.plist
