@@ -77,7 +77,7 @@ struct TrackpadPanel: View {
             onPress: { hid.sendMouse(MouseReport(buttons: button)) },
             onRelease: { hid.sendMouse(.zero) },
             background: { RoundedRectangle(cornerRadius: 12).fill(groupFill) },
-            label: { Color.clear }
+            label: { Text(label).font(.caption.weight(.semibold)) }
         )
         .accessibilityLabel(label)
     }
