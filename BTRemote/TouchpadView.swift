@@ -12,6 +12,7 @@ struct TouchpadView: UIViewRepresentable {
     var onRightClick: () -> Void
     var dragMode: Bool = false
     var quickDrag: Bool = false
+    var mapZoom: Bool = false
     var inputEnabled: Bool = true
     var onDragReport: (Bool, Int8, Int8) -> Void = { _, _, _ in }
 
@@ -27,8 +28,9 @@ struct TouchpadView: UIViewRepresentable {
             view.cancelDrag()
         }
         view.dragMode = dragMode
-        if view.quickDrag != quickDrag { view.clearTapHistory() }
+        if view.quickDrag != quickDrag || view.mapZoom != mapZoom { view.cancelDrag() }
         view.quickDrag = quickDrag
+        view.mapZoom = mapZoom
         view.inputEnabled = inputEnabled
         view.onDragReport = onDragReport
         view.moveSensitivity = moveSensitivity
@@ -46,14 +48,73 @@ struct TouchpadView: UIViewRepresentable {
     final class Surface: UIView {
         var dragMode = false
         var quickDrag = false
+        var mapZoom = false
         var inputEnabled = true
         var onDragReport: (Bool, Int8, Int8) -> Void = { _, _, _ in }
         private var dragging = false
         private var dragSequence = false
         private var lastTapAt: TimeInterval?
         private var lastTapPosition = CGPoint.zero
+        private var pendingTap: Task<Void, Never>?
+        private enum TwoFingerMode { case undecided, scroll, pinch }
+        private var twoFingerMode = TwoFingerMode.undecided
+        private var initialCenter = CGPoint.zero
+        private var initialSpan: CGFloat = 0
+        private var previousSpan: CGFloat = 0
+        private var lastWheelAt: TimeInterval = 0
+        private var twoFingerTravel: CGFloat = 0
 
-        func clearTapHistory() { lastTapAt = nil }
+        func clearTapHistory() {
+            pendingTap?.cancel()
+            pendingTap = nil
+            lastTapAt = nil
+        }
+
+        // A first tap is held locally until we know whether a drag follows.
+        // Sending it immediately would make a map see a double-click and zoom.
+        private func deferSingleTap(at position: CGPoint) {
+            clearTapHistory()
+            lastTapAt = ProcessInfo.processInfo.systemUptime
+            lastTapPosition = position
+            pendingTap = Task { @MainActor [weak self] in
+                do { try await Task.sleep(nanoseconds: 320_000_000) } catch { return }
+                guard let self, !Task.isCancelled, self.inputEnabled,
+                      self.active.isEmpty, !self.dragging else { return }
+                self.pendingTap = nil
+                self.lastTapAt = nil
+                self.onLeftClick()
+            }
+        }
+
+        private func span() -> CGFloat {
+            let points = active.map { $0.location(in: self) }
+            guard points.count == 2 else { return 0 }
+            return hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+        }
+
+        private func beginTwoFingerGesture() {
+            twoFingerMode = mapZoom ? .undecided : .scroll
+            initialCenter = centroid()
+            initialSpan = span()
+            previousSpan = initialSpan
+            twoFingerTravel = 0
+            scrollRemainder = 0
+            lastWheelAt = 0
+        }
+
+        private func sendWheelMotion(_ delta: CGFloat) {
+            // Accumulate fractional travel; send one wheel notch at a time.
+            // Cap backlog so rapid swipes never queue a burst of map zoom.
+            let step: CGFloat = mapZoom ? 20 : 12
+            scrollRemainder = max(-2, min(2, scrollRemainder + delta * max(0.5, scrollSensitivity) / step))
+            let now = ProcessInfo.processInfo.systemUptime
+            let interval: TimeInterval = mapZoom ? 0.065 : 0.032
+            guard abs(scrollRemainder) >= 1, now - lastWheelAt >= interval else { return }
+            let wheel: Int8 = scrollRemainder > 0 ? 1 : -1
+            scrollRemainder -= CGFloat(wheel)
+            lastWheelAt = now
+            onScroll(wheel)
+        }
 
         func cancelDrag() {
             clearTapHistory()
@@ -93,11 +154,15 @@ struct TouchpadView: UIViewRepresentable {
                 let now = ProcessInfo.processInfo.systemUptime
                 let point = touches.first?.location(in: self) ?? .zero
                 let nearby = hypot(point.x - lastTapPosition.x, point.y - lastTapPosition.y) <= 38
-                let secondTap = quickDrag && touches.count == 1 && nearby && lastTapAt.map { now - $0 <= 0.30 } == true
-                dragSequence = dragMode || secondTap
+                let secondTap = quickDrag && !dragMode && touches.count == 1 && nearby && lastTapAt.map { now - $0 <= 0.32 } == true
+                // A distant single tap starts a new gesture, not a drag.
+                let deliverFirst = pendingTap != nil && !secondTap && touches.count == 1 && !dragMode
                 clearTapHistory()
+                if deliverFirst { onLeftClick() }
+                dragSequence = dragMode || secondTap
                 peak = 0
                 distance = 0
+                twoFingerTravel = 0
                 scrollRemainder = 0
                 xRemainder = 0
                 yRemainder = 0
@@ -107,6 +172,7 @@ struct TouchpadView: UIViewRepresentable {
             peak = max(peak, active.count)
             last = centroid()
             scrollRemainder = 0
+            if active.count == 2 { beginTwoFingerGesture() }
             if dragSequence {
                 if active.count == 1 && peak == 1 && !dragging {
                     dragging = true
@@ -136,12 +202,22 @@ struct TouchpadView: UIViewRepresentable {
                 return
             }
             if active.count == 2 {
-                scrollRemainder -= dy * max(0.5, scrollSensitivity) / 8
-                let wheel = HIDInput.clamp(scrollRemainder)
-                if wheel != 0 {
-                    scrollRemainder -= CGFloat(wheel)
-                    onScroll(wheel)
+                let currentSpan = span()
+                let spanDelta = currentSpan - previousSpan
+                previousSpan = currentSpan
+                twoFingerTravel += abs(spanDelta) + hypot(dx, dy)
+                if twoFingerMode == .undecided {
+                    let pinchTravel = abs(currentSpan - initialSpan)
+                    let scrollTravel = abs(p.y - initialCenter.y)
+                    if pinchTravel >= 9 && pinchTravel > scrollTravel * 1.15 {
+                        twoFingerMode = .pinch
+                    } else if scrollTravel >= 7 && scrollTravel >= pinchTravel {
+                        twoFingerMode = .scroll
+                    } else {
+                        return
+                    }
                 }
+                sendWheelMotion(twoFingerMode == .pinch ? spanDelta : -dy)
             } else if active.count == 1 && peak == 1 {
                 xRemainder += dx * moveSensitivity
                 yRemainder += dy * moveSensitivity
@@ -158,14 +234,17 @@ struct TouchpadView: UIViewRepresentable {
             active.subtract(touches)
             last = centroid()
             if active.isEmpty {
-                if inputEnabled && !dragSequence && distance < 8 && ProcessInfo.processInfo.systemUptime - beganAt < 0.35 {
+                if inputEnabled && !dragSequence && distance < 8 && twoFingerTravel < 8 && ProcessInfo.processInfo.systemUptime - beganAt < 0.35 {
                     if peak == 1 {
-                        lastTapAt = ProcessInfo.processInfo.systemUptime
-                        lastTapPosition = touches.first?.location(in: self) ?? last
-                        onLeftClick()
+                        if quickDrag {
+                            deferSingleTap(at: touches.first?.location(in: self) ?? last)
+                        } else {
+                            onLeftClick()
+                        }
                     }
                     if peak == 2 { onRightClick() }
                 }
+                scrollRemainder = 0
                 peak = 0
                 dragSequence = false
             }

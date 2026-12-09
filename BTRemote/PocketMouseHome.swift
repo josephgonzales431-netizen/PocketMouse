@@ -230,7 +230,7 @@ struct PocketMouseHome: View {
                 VStack(spacing: 9) {
                     Image(systemName: dragMode ? "hand.point.up.left.fill" : "hand.draw").font(.system(size: 36, weight: .light)).foregroundColor(palette.accent)
                     Text(dragMode || dragInProgress ? "DRAG MODE" : "TRACKPAD").font(.system(size: 12, weight: .bold, design: .monospaced)).tracking(2.5)
-                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll")).font(.caption2).foregroundColor(.white.opacity(0.65)).multilineTextAlignment(.center)
+                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (workMode ? "Two-finger swipe or pinch to zoom" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll"))).font(.caption2).foregroundColor(.white.opacity(0.65)).multilineTextAlignment(.center)
                 }.allowsHitTesting(false)
                 TouchpadView(moveSensitivity: speed, scrollSensitivity: scrollSpeed,
                     onMove: { dx, dy in if ready && !dragInProgress { hid.move(dx: dx, dy: dy) } },
@@ -239,6 +239,7 @@ struct PocketMouseHome: View {
                     onRightClick: { if ready { Haptics.tap(); hid.click(.right) } },
                     dragMode: dragMode,
                     quickDrag: quickDrag,
+                    mapZoom: workMode,
                     inputEnabled: ready && panel == nil,
                     onDragReport: { held, dx, dy in
                         if held {
@@ -276,9 +277,9 @@ struct PocketMouseHome: View {
                     guard ready, !dragInProgress else { return }
                     let delta = value.translation.height - scrollOffset
                     scrollOffset = value.translation.height
-                    remainder -= delta * scrollSpeed / 8
-                    let steps = HIDInput.clamp(remainder)
-                    if steps != 0 { remainder -= CGFloat(steps); hid.scroll(steps) }
+                    remainder -= delta * scrollSpeed / (workMode ? 20 : 12)
+                    let steps = max(-1, min(1, HIDInput.clamp(remainder)))
+                    if steps != 0 { remainder = max(-1, min(1, remainder - CGFloat(steps))); hid.scroll(steps) }
                 }
                 .onEnded { _ in scrollOffset = 0; remainder = 0 })
             .accessibilityLabel("Scroll strip")
@@ -418,7 +419,7 @@ struct PocketMouseHome: View {
                     Label("Swipe with one finger to move. Tap once to click.", systemImage: "hand.draw")
                     Label("Swipe with two fingers to scroll. Tap with two fingers to right-click.", systemImage: "arrow.up.and.down")
                     Label("Tap, then touch again quickly and hold while sliding to drag. Lift to release. You can also use the Drag button.", systemImage: "hand.point.up.left")
-                    Label("Map tools send regular mouse wheel steps. Position the pointer over your map before zooming.", systemImage: "map")
+                    Label("Map mode supports two-finger swipes and pinches as mouse-wheel zoom. Position the pointer over the map first. A double tap and hold sends a drag, not a double-click.", systemImage: "map")
                     Label("Reset releases inputs and pauses control. Use Pause before disconnecting.", systemImage: "exclamationmark.shield")
                     Button { panel = nil } label: {
                         Text("Got it").font(.headline).frame(maxWidth: .infinity).padding(12)
@@ -454,6 +455,7 @@ struct PocketMouseHome: View {
                     Button("Reset speeds") { speed = AppSettings.defaultPointerSensitivity; scrollSpeed = AppSettings.defaultScrollSensitivity }
                     Divider()
                     Toggle("Double tap & hold to drag", isOn: $quickDrag)
+                    Text("Single taps wait briefly to distinguish a drag. Use the LEFT button for instant clicks or a regular double-click.").font(.caption).foregroundColor(.secondary)
                     Toggle("Keep screen awake while connected", isOn: $keepAwake)
                     Toggle("Resume on return to app", isOn: $autoResume)
                     Toggle("Keep connection monitored", isOn: $monitorConnection)
