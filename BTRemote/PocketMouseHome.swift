@@ -1,5 +1,6 @@
 #if os(iOS)
 import BTHIDKit
+import Combine
 import SwiftUI
 import UIKit
 
