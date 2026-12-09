@@ -1,11 +1,22 @@
 name: PocketMouse iPhone Test Build
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac build machine (try another if queued jobs cancel)
+        required: true
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-latest
 permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
