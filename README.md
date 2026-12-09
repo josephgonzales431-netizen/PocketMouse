@@ -1,3 +1,9 @@
+# PocketMouse
+
+PocketMouse is an independent, open-source personal-use fork of [Bluetooth HID Remote](https://github.com/jqssun/darwin-bt-remote) by jqssun. It adds a mouse-first interface for controlling a paired Chromebook from an iPhone. The original Bluetooth implementation and AGPL-3.0-only license remain intact. This fork is not the upstream App Store app. Personal test builds are unsigned and require compatible signing before installation. No public App Store release is planned without resolving licensing and signing requirements.
+
+---
+
 # Bluetooth HID Remote for iOS & macOS
 
 [![Stars](https://img.shields.io/github/stars/jqssun/darwin-bt-remote?label=stars&logo=GitHub)](https://github.com/jqssun/darwin-bt-remote)
