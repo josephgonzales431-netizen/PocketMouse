@@ -10,6 +10,9 @@ struct TouchpadView: UIViewRepresentable {
     var onScroll: (Int8) -> Void
     var onLeftClick: () -> Void
     var onRightClick: () -> Void
+    var dragMode: Bool = false
+    var inputEnabled: Bool = true
+    var onDragReport: (Bool, Int8, Int8) -> Void = { _, _, _ in }
 
     func makeUIView(context: Context) -> Surface {
         let view = Surface()
@@ -19,6 +22,12 @@ struct TouchpadView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Surface, context: Context) {
+        if view.dragMode != dragMode || (view.inputEnabled && !inputEnabled) {
+            view.cancelDrag()
+        }
+        view.dragMode = dragMode
+        view.inputEnabled = inputEnabled
+        view.onDragReport = onDragReport
         view.moveSensitivity = moveSensitivity
         view.scrollSensitivity = scrollSensitivity
         view.onMove = onMove
@@ -27,7 +36,24 @@ struct TouchpadView: UIViewRepresentable {
         view.onRightClick = onRightClick
     }
 
+    static func dismantleUIView(_ uiView: Surface, coordinator: ()) {
+        uiView.cancelDrag()
+    }
+
     final class Surface: UIView {
+        var dragMode = false
+        var inputEnabled = true
+        var onDragReport: (Bool, Int8, Int8) -> Void = { _, _, _ in }
+        private var dragging = false
+        private var dragSequence = false
+
+        func cancelDrag() {
+            if dragging {
+                dragging = false
+                onDragReport(false, 0, 0)
+            }
+            if !active.isEmpty { dragSequence = true }
+        }
         var moveSensitivity: CGFloat = 1
         var scrollSensitivity: CGFloat = 1
         var onMove: (Int8, Int8) -> Void = { _, _ in }
@@ -53,7 +79,9 @@ struct TouchpadView: UIViewRepresentable {
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard inputEnabled else { return }
             if active.isEmpty {
+                dragSequence = dragMode
                 peak = 0
                 distance = 0
                 scrollRemainder = 0
@@ -65,14 +93,34 @@ struct TouchpadView: UIViewRepresentable {
             peak = max(peak, active.count)
             last = centroid()
             scrollRemainder = 0
+            if dragSequence {
+                if active.count == 1 && peak == 1 && !dragging && dragMode {
+                    dragging = true
+                    onDragReport(true, 0, 0)
+                } else if active.count > 1 {
+                    cancelDrag()
+                }
+            }
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard inputEnabled, !active.isEmpty else { return }
             let p = centroid()
             let dx = p.x - last.x
             let dy = p.y - last.y
             last = p
             distance += hypot(dx, dy)
+            if dragSequence {
+                guard dragging, active.count == 1 else { return }
+                xRemainder += dx * moveSensitivity
+                yRemainder += dy * moveSensitivity
+                let mx = HIDInput.clamp(xRemainder)
+                let my = HIDInput.clamp(yRemainder)
+                xRemainder -= CGFloat(mx)
+                yRemainder -= CGFloat(my)
+                if mx != 0 || my != 0 { onDragReport(true, mx, my) }
+                return
+            }
             if active.count == 2 {
                 scrollRemainder -= dy * max(0.5, scrollSensitivity) / 8
                 let wheel = HIDInput.clamp(scrollRemainder)
@@ -92,19 +140,23 @@ struct TouchpadView: UIViewRepresentable {
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if dragSequence { cancelDrag() }
             active.subtract(touches)
             last = centroid()
             if active.isEmpty {
-                if distance < 8 && ProcessInfo.processInfo.systemUptime - beganAt < 0.35 {
+                if inputEnabled && !dragSequence && distance < 8 && ProcessInfo.processInfo.systemUptime - beganAt < 0.35 {
                     if peak == 1 { onLeftClick() }
                     if peak == 2 { onRightClick() }
                 }
                 peak = 0
+                dragSequence = false
             }
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            cancelDrag()
             active.removeAll()
+            dragSequence = false
             peak = 0
             distance = 0
             scrollRemainder = 0
