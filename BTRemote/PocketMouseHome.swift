@@ -13,16 +13,27 @@ struct PocketMouseHome: View {
     @State private var panel: Panel?
     @State private var scrollOffset: CGFloat = 0
     @State private var remainder: CGFloat = 0
+    @AppStorage("pmQuickDrag") private var quickDrag = true
+    @AppStorage("pmKeepAwake") private var keepAwake = true
+    @AppStorage("pmLeftHanded") private var leftHanded = false
+    @AppStorage("pmAutoResume") private var autoResume = true
+    @AppStorage("pmHaptics") private var haptics = true
+    @AppStorage("pmWorkMode") private var workMode = false
+    @AppStorage("pmTutorialSeen") private var tutorialSeen = false
+    @State private var resumeAfterBackground = false
+    @State private var batteryLevel: Float = -1
     @State private var help = false
     @State private var dragMode = false
     @State private var dragInProgress = false
     private enum Panel: String, Identifiable {
-        case keyboard, preferences
+        case keyboard, preferences, media, tutorial
         var id: String { rawValue }
     }
 
     private var connected: Bool { bluetooth.hasInputSubscribers }
     private var ready: Bool { connected && !bluetooth.isInputPaused && phase == .active }
+
+    private var awake: Bool { keepAwake && ready && phase == .active }
 
     var body: some View {
         GeometryReader { geo in
@@ -31,7 +42,7 @@ struct PocketMouseHome: View {
                 if geo.size.width > geo.size.height {
                     HStack(spacing: 12) {
                         trackpad
-                        VStack(spacing: 9) { connection; clicks; tools }
+                        VStack(spacing: 9) { connection; clicks; tools; if workMode { mapTools } }
                             .frame(width: geo.size.width * 0.38)
                     }
                 } else {
@@ -39,6 +50,7 @@ struct PocketMouseHome: View {
                     trackpad
                     clicks
                     tools
+                    if workMode { mapTools }
                 }
             }
             .padding(16)
@@ -51,6 +63,8 @@ struct PocketMouseHome: View {
             switch selected {
             case .keyboard: PMKeyboard(accent: palette.accent)
             case .preferences: preferences
+            case .media: mediaPanel
+            case .tutorial: tutorial
             }
         }
         .alert("Pair your computer", isPresented: $help) {
@@ -58,12 +72,29 @@ struct PocketMouseHome: View {
         } message: {
             Text("Keep PocketMouse open. On your Chromebook, open Bluetooth settings, select Pair new device, and choose the name shown in Preferences. Pause control before disconnecting.")
         }
+        .onAppear {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            batteryLevel = UIDevice.current.batteryLevel
+            UIApplication.shared.isIdleTimerDisabled = awake
+            if !tutorialSeen { panel = .tutorial; tutorialSeen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+            batteryLevel = UIDevice.current.batteryLevel
+        }
+        .onChange(of: awake) { UIApplication.shared.isIdleTimerDisabled = $0 }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: phase) { value in
             if value != .active {
                 panel = nil
                 resetDrag()
                 bluetooth.releaseAllInputs()
-                if value == .background { bluetooth.stop() }
+                if value == .background {
+                    resumeAfterBackground = autoResume && !bluetooth.isInputPaused
+                    bluetooth.stop()
+                }
+            } else if resumeAfterBackground {
+                resumeAfterBackground = false
+                if autoResume { bluetooth.start(); bluetooth.releaseAllInputs() }
             }
         }
         .onChange(of: bluetooth.isInputPaused) { paused in
@@ -83,9 +114,15 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 04").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(.white.opacity(0.55))
+                Text("WIRELESS CONTROL / 05").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(.white.opacity(0.55))
             }
             Spacer(minLength: 0)
+            if batteryLevel >= 0 {
+                VStack(spacing: 3) {
+                    Image(systemName: "battery.100").font(.caption)
+                    Text("\(Int(batteryLevel * 100))%").font(.caption2.monospacedDigit())
+                }.foregroundColor(palette.accent).accessibilityLabel("Phone battery")
+            }
             Button { resetDrag(); panel = .preferences } label: {
                 Image(systemName: "slider.horizontal.3").font(.title3)
                     .frame(width: 44, height: 44).background(.white.opacity(0.09), in: Circle())
@@ -105,6 +142,7 @@ struct PocketMouseHome: View {
             Spacer(minLength: 0)
             Button {
                 if ready {
+                    resumeAfterBackground = false
                     resetDrag()
                     bluetooth.stop()
                 } else {
@@ -114,7 +152,7 @@ struct PocketMouseHome: View {
                 }
                 Haptics.tap()
             } label: {
-                Label(ready ? "Pause" : "Connect", systemImage: ready ? "pause.fill" : "antenna.radiowaves.left.and.right")
+                Label(ready ? "Pause" : (connected ? "Resume" : "Connect"), systemImage: ready ? "pause.fill" : "antenna.radiowaves.left.and.right")
                     .font(.caption.bold())
                     .padding(.horizontal, 13).padding(.vertical, 11)
                     .foregroundColor(ready ? .white : .black)
@@ -127,24 +165,26 @@ struct PocketMouseHome: View {
 
     private var trackpad: some View {
         HStack(spacing: 9) {
+            if leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragMode && !dragInProgress).opacity(dragMode || dragInProgress ? 0.35 : 1) }
             ZStack {
                 RoundedRectangle(cornerRadius: 27).fill(LinearGradient(colors: [palette.surface, palette.background], startPoint: .topLeading, endPoint: .bottomTrailing))
                 RoundedRectangle(cornerRadius: 27).strokeBorder(palette.accent.opacity(0.46), lineWidth: 1)
                 VStack(spacing: 9) {
                     Image(systemName: dragMode ? "hand.point.up.left.fill" : "hand.draw").font(.system(size: 36, weight: .light)).foregroundColor(palette.accent)
-                    Text(dragMode ? "DRAG MODE" : "TRACKPAD").font(.system(size: 12, weight: .bold, design: .monospaced)).tracking(2.5)
-                    Text(dragMode ? "Slide to drag · Lift to release" : "Swipe · Tap · Two-finger scroll").font(.caption2).foregroundColor(.white.opacity(0.65)).multilineTextAlignment(.center)
+                    Text(dragMode || dragInProgress ? "DRAG MODE" : "TRACKPAD").font(.system(size: 12, weight: .bold, design: .monospaced)).tracking(2.5)
+                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll")).font(.caption2).foregroundColor(.white.opacity(0.65)).multilineTextAlignment(.center)
                 }.allowsHitTesting(false)
                 TouchpadView(moveSensitivity: speed, scrollSensitivity: scrollSpeed,
-                    onMove: { dx, dy in if ready { hid.move(dx: dx, dy: dy) } },
-                    onScroll: { steps in if ready { hid.scroll(steps) } },
+                    onMove: { dx, dy in if ready && !dragInProgress { hid.move(dx: dx, dy: dy) } },
+                    onScroll: { steps in if ready && !dragInProgress { hid.scroll(steps) } },
                     onLeftClick: { if ready { Haptics.tap(); hid.click(.left) } },
                     onRightClick: { if ready { Haptics.tap(); hid.click(.right) } },
                     dragMode: dragMode,
+                    quickDrag: quickDrag,
                     inputEnabled: ready && panel == nil,
                     onDragReport: { held, dx, dy in
                         if held {
-                            guard ready, panel == nil, dragMode, !bluetooth.isInputPaused else { return }
+                            guard ready, panel == nil, !bluetooth.isInputPaused else { return }
                             dragInProgress = true
                             hid.sendMouse(MouseReport(buttons: .left, dX: dx, dY: dy))
                         } else {
@@ -154,7 +194,7 @@ struct PocketMouseHome: View {
                     })
                     .allowsHitTesting(ready)
             }
-            scrollStrip.frame(width: 53).allowsHitTesting(!dragMode).opacity(dragMode ? 0.35 : 1)
+            if !leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragMode && !dragInProgress).opacity(dragMode || dragInProgress ? 0.35 : 1) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .opacity(ready ? 1 : 0.52)
@@ -162,7 +202,7 @@ struct PocketMouseHome: View {
 
     private var scrollStrip: some View {
         VStack(spacing: 0) {
-            Button { if ready { hid.scroll(3) } } label: {
+            Button { if ready && !dragInProgress { hid.scroll(3) } } label: {
                 Image(systemName: "chevron.up").frame(maxWidth: .infinity).frame(height: 44)
             }.buttonStyle(.plain)
             ZStack {
@@ -175,7 +215,7 @@ struct PocketMouseHome: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard ready else { return }
+                    guard ready, !dragInProgress else { return }
                     let delta = value.translation.height - scrollOffset
                     scrollOffset = value.translation.height
                     remainder -= delta * scrollSpeed / 8
@@ -184,7 +224,7 @@ struct PocketMouseHome: View {
                 }
                 .onEnded { _ in scrollOffset = 0; remainder = 0 })
             .accessibilityLabel("Scroll strip")
-            Button { if ready { hid.scroll(-3) } } label: {
+            Button { if ready && !dragInProgress { hid.scroll(-3) } } label: {
                 Image(systemName: "chevron.down").frame(maxWidth: .infinity).frame(height: 44)
             }.buttonStyle(.plain)
         }
@@ -195,9 +235,9 @@ struct PocketMouseHome: View {
 
     private var clicks: some View {
         HStack(spacing: 8) {
-            clickButton("LEFT", button: .left)
+            clickButton(leftHanded ? "RIGHT" : "LEFT", button: leftHanded ? .right : .left)
             Button {
-                guard ready else { return }
+                guard ready, !dragInProgress else { return }
                 if dragMode { resetDrag() } else { dragMode = true }
                 Haptics.tap()
             } label: {
@@ -213,13 +253,13 @@ struct PocketMouseHome: View {
             .buttonStyle(.plain)
             .disabled(!ready)
             .accessibilityLabel(dragMode ? "Turn drag mode off" : "Turn drag mode on")
-            clickButton("RIGHT", button: .right)
+            clickButton(leftHanded ? "LEFT" : "RIGHT", button: leftHanded ? .left : .right)
         }
     }
 
     private func clickButton(_ title: String, button: MouseButtons) -> some View {
         Button {
-            guard ready else { return }
+            guard ready, !dragInProgress, !dragMode else { return }
             Haptics.tap()
             hid.click(button)
         } label: {
@@ -229,7 +269,7 @@ struct PocketMouseHome: View {
             }
             .frame(maxWidth: .infinity).frame(height: 51).foregroundColor(.black)
             .background(palette.accent, in: RoundedRectangle(cornerRadius: 17))
-        }.buttonStyle(.plain).disabled(!ready || dragMode).opacity(ready && !dragMode ? 1 : 0.46)
+        }.buttonStyle(.plain).disabled(!ready || dragMode || dragInProgress).opacity(ready && !dragMode && !dragInProgress ? 1 : 0.46)
     }
 
     private func resetDrag() {
@@ -241,21 +281,94 @@ struct PocketMouseHome: View {
     private var tools: some View {
         HStack(spacing: 7) {
             tool("Type", "keyboard") { panel = .keyboard }
-            tool("Volume −", "speaker.wave.1") { hid.tap(consumer: .volumeDown) }
-            tool("Play", "playpause.fill") { hid.tap(consumer: .playPause) }
-            tool("Volume +", "speaker.wave.3") { hid.tap(consumer: .volumeUp) }
+            tool("Media", "play.rectangle") { panel = .media }
+            tool(workMode ? "Map on" : "Map", "map") { workMode.toggle() }
+            Button {
+                resetDrag()
+                resumeAfterBackground = false
+                bluetooth.stop()
+                panel = nil
+                Haptics.tap()
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.shield").font(.system(size: 19, weight: .medium))
+                    Text("Reset").font(.system(size: 9, weight: .semibold))
+                }.frame(maxWidth: .infinity).frame(height: 51)
+                    .foregroundColor(.orange)
+                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
+            }.buttonStyle(.plain).accessibilityLabel("Release all inputs and pause")
         }
     }
 
     private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button { guard ready, !dragMode else { return }; Haptics.tap(); action() } label: {
+        Button { guard ready, !dragMode, !dragInProgress else { return }; Haptics.tap(); action() } label: {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 19, weight: .medium))
                 Text(title).font(.system(size: 9, weight: .semibold)).lineLimit(1)
             }
             .frame(maxWidth: .infinity).frame(height: 51)
             .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 15))
-        }.buttonStyle(.plain).disabled(!ready || dragMode).opacity(ready && !dragMode ? 1 : 0.46)
+        }.buttonStyle(.plain).disabled(!ready || dragMode || dragInProgress).opacity(ready && !dragMode && !dragInProgress ? 1 : 0.46)
+    }
+
+    private var mapTools: some View {
+        HStack(spacing: 7) {
+            Button {
+                guard ready, !dragInProgress else { return }
+                if dragMode { resetDrag() } else { dragMode = true }
+            } label: {
+                Label(dragMode ? "Stop pan" : "Pan map", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(.caption.bold()).frame(maxWidth: .infinity).frame(height: 44)
+                    .foregroundColor(dragMode ? .black : palette.accent)
+                    .background(dragMode ? palette.accent : palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain).disabled(!ready || dragInProgress)
+            tool("Zoom +", "plus.magnifyingglass") { hid.scroll(1) }
+            tool("Zoom −", "minus.magnifyingglass") { hid.scroll(-1) }
+        }
+        .accessibilityHint("Zoom sends mouse wheel steps to the map under your computer cursor. Turn pan mode off first.")
+    }
+
+    private var mediaPanel: some View {
+        NavigationView {
+            VStack(spacing: 24) {
+                Image(systemName: "play.rectangle.fill").font(.system(size: 56)).foregroundColor(palette.accent)
+                Text("Media remote").font(.largeTitle.bold())
+                HStack(spacing: 12) {
+                    tool("Previous", "backward.end.fill") { hid.tap(consumer: .scanPrev) }
+                    tool("Play / pause", "playpause.fill") { hid.tap(consumer: .playPause) }
+                    tool("Next", "forward.end.fill") { hid.tap(consumer: .scanNext) }
+                }
+                HStack(spacing: 12) {
+                    tool("Volume −", "speaker.wave.1") { hid.tap(consumer: .volumeDown) }
+                    tool("Mute", "speaker.slash") { hid.tap(consumer: .mute) }
+                    tool("Volume +", "speaker.wave.3") { hid.tap(consumer: .volumeUp) }
+                }
+                Text("Controls the media and volume on your paired computer.").font(.footnote).foregroundColor(.secondary)
+                Spacer()
+            }.padding(24)
+            .navigationTitle("Media").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { panel = nil } } }
+        }.navigationViewStyle(.stack).preferredColorScheme(.dark).tint(palette.accent)
+    }
+
+    private var tutorial: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Text("Your phone. Your mouse.").font(.largeTitle.bold())
+                    Label("Pair PocketMouse from your computer’s Bluetooth settings.", systemImage: "antenna.radiowaves.left.and.right")
+                    Label("Swipe with one finger to move. Tap once to click.", systemImage: "hand.draw")
+                    Label("Swipe with two fingers to scroll. Tap with two fingers to right-click.", systemImage: "arrow.up.and.down")
+                    Label("Tap, then touch again quickly and hold while sliding to drag. Lift to release. You can also use the Drag button.", systemImage: "hand.point.up.left")
+                    Label("Map tools send regular mouse wheel steps. Position the pointer over your map before zooming.", systemImage: "map")
+                    Label("Reset releases inputs and pauses control. Use Pause before disconnecting.", systemImage: "exclamationmark.shield")
+                    Button { panel = nil } label: {
+                        Text("Got it").font(.headline).frame(maxWidth: .infinity).padding(12)
+                    }.buttonStyle(.borderedProminent)
+                }.padding(24)
+            }
+            .navigationTitle("Getting started").navigationBarTitleDisplayMode(.inline)
+        }.navigationViewStyle(.stack).preferredColorScheme(.dark).tint(palette.accent)
     }
 
     private var preferences: some View {
@@ -282,10 +395,23 @@ struct PocketMouseHome: View {
                     Slider(value: $scrollSpeed, in: AppSettings.scrollSensitivityRange)
                     Button("Reset speeds") { speed = AppSettings.defaultPointerSensitivity; scrollSpeed = AppSettings.defaultScrollSensitivity }
                     Divider()
+                    Toggle("Double tap & hold to drag", isOn: $quickDrag)
+                    Toggle("Keep screen awake while connected", isOn: $keepAwake)
+                    Toggle("Resume on return to app", isOn: $autoResume)
+                    Toggle("Left-handed layout", isOn: $leftHanded)
+                    Toggle("Haptic feedback", isOn: $haptics)
+                    Toggle("Map tools", isOn: $workMode)
+                    Button("Show getting started guide") {
+                        panel = nil
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 450_000_000)
+                            if panel == nil { panel = .tutorial }
+                        }
+                    }
                     Text("Bluetooth name: \(bluetooth.localName)").font(.subheadline)
-                    Text("Leaving the app pauses control. Resume when you return. Pause before disconnecting from your computer.").font(.caption).foregroundColor(.secondary)
+                    Text("Backgrounding pauses control. Optional resume restarts advertising when you return; manual Pause stays paused. Pause before disconnecting from your computer.").font(.caption).foregroundColor(.secondary)
                     Link("Source code & original project attribution", destination: URL(string: "https://github.com/josephgonzales431-netizen/PocketMouse")!).font(.footnote)
-                    Text("PocketMouse 0.4.0 · Personal test build").font(.caption2).foregroundColor(.secondary)
+                    Text("PocketMouse 0.5.0 · Personal test build").font(.caption2).foregroundColor(.secondary)
                 }.padding(22)
             }
             .navigationTitle("Preferences").navigationBarTitleDisplayMode(.inline)

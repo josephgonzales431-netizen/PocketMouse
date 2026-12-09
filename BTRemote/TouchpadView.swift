@@ -11,6 +11,7 @@ struct TouchpadView: UIViewRepresentable {
     var onLeftClick: () -> Void
     var onRightClick: () -> Void
     var dragMode: Bool = false
+    var quickDrag: Bool = false
     var inputEnabled: Bool = true
     var onDragReport: (Bool, Int8, Int8) -> Void = { _, _, _ in }
 
@@ -26,6 +27,8 @@ struct TouchpadView: UIViewRepresentable {
             view.cancelDrag()
         }
         view.dragMode = dragMode
+        if view.quickDrag != quickDrag { view.clearTapHistory() }
+        view.quickDrag = quickDrag
         view.inputEnabled = inputEnabled
         view.onDragReport = onDragReport
         view.moveSensitivity = moveSensitivity
@@ -42,12 +45,18 @@ struct TouchpadView: UIViewRepresentable {
 
     final class Surface: UIView {
         var dragMode = false
+        var quickDrag = false
         var inputEnabled = true
         var onDragReport: (Bool, Int8, Int8) -> Void = { _, _, _ in }
         private var dragging = false
         private var dragSequence = false
+        private var lastTapAt: TimeInterval?
+        private var lastTapPosition = CGPoint.zero
+
+        func clearTapHistory() { lastTapAt = nil }
 
         func cancelDrag() {
+            clearTapHistory()
             if dragging {
                 dragging = false
                 onDragReport(false, 0, 0)
@@ -81,7 +90,12 @@ struct TouchpadView: UIViewRepresentable {
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard inputEnabled else { return }
             if active.isEmpty {
-                dragSequence = dragMode
+                let now = ProcessInfo.processInfo.systemUptime
+                let point = touches.first?.location(in: self) ?? .zero
+                let nearby = hypot(point.x - lastTapPosition.x, point.y - lastTapPosition.y) <= 38
+                let secondTap = quickDrag && touches.count == 1 && nearby && lastTapAt.map { now - $0 <= 0.30 } == true
+                dragSequence = dragMode || secondTap
+                clearTapHistory()
                 peak = 0
                 distance = 0
                 scrollRemainder = 0
@@ -94,7 +108,7 @@ struct TouchpadView: UIViewRepresentable {
             last = centroid()
             scrollRemainder = 0
             if dragSequence {
-                if active.count == 1 && peak == 1 && !dragging && dragMode {
+                if active.count == 1 && peak == 1 && !dragging {
                     dragging = true
                     onDragReport(true, 0, 0)
                 } else if active.count > 1 {
@@ -145,7 +159,11 @@ struct TouchpadView: UIViewRepresentable {
             last = centroid()
             if active.isEmpty {
                 if inputEnabled && !dragSequence && distance < 8 && ProcessInfo.processInfo.systemUptime - beganAt < 0.35 {
-                    if peak == 1 { onLeftClick() }
+                    if peak == 1 {
+                        lastTapAt = ProcessInfo.processInfo.systemUptime
+                        lastTapPosition = touches.first?.location(in: self) ?? last
+                        onLeftClick()
+                    }
                     if peak == 2 { onRightClick() }
                 }
                 peak = 0

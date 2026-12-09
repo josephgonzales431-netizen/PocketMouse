@@ -128,6 +128,7 @@ enum Haptics {
     @MainActor
     static func tap() {
         #if os(iOS)
+            guard UserDefaults.standard.object(forKey: "pmHaptics") == nil || UserDefaults.standard.bool(forKey: "pmHaptics") else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
     }
