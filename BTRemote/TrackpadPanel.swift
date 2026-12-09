@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TrackpadPanel: View {
     let hid: HIDInput
+    var accent: Color? = nil
 
     @AppStorage(AppSettings.touchpadSensitivityKey) private var touchpadSensitivity = AppSettings.defaultPointerSensitivity
     @AppStorage(AppSettings.scrollSensitivityKey) private var scrollSensitivity = AppSettings.defaultScrollSensitivity
@@ -22,7 +23,23 @@ struct TrackpadPanel: View {
 
     private var surface: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(groupFill)
+            RoundedRectangle(cornerRadius: 22)
+                .fill(accent?.opacity(0.14) ?? groupFill)
+            if let accent {
+                RoundedRectangle(cornerRadius: 22)
+                    .strokeBorder(accent.opacity(0.45), lineWidth: 1)
+                VStack(spacing: 9) {
+                    Image(systemName: "hand.point.up.left")
+                        .font(.system(size: 35, weight: .light))
+                    Text("Touchpad").font(.headline)
+                    Text("Swipe to move  ·  Tap to click")
+                        .font(.caption)
+                    Text("Two fingers to scroll")
+                        .font(.caption2)
+                }
+                .foregroundColor(.secondary)
+                .allowsHitTesting(false)
+            }
             #if os(iOS)
                 TouchpadView(
                     moveSensitivity: touchpadSensitivity,

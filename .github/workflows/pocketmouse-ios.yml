@@ -18,6 +18,7 @@ jobs:
           CI_PRIMARY_REPOSITORY_PATH: ${{ github.workspace }}
         run: |
           mkdir -p BTRemote/Resources
+          python3 ci_scripts/generate_pocketmouse_icon.py
           bash ci_scripts/ci_post_clone.sh
       - name: Build unsigned iPhone app
         run: |

@@ -1,4 +1,5 @@
 import BTHIDKit
+import Foundation
 import SwiftUI
 
 enum RemoteMode: String {
@@ -21,7 +22,17 @@ struct RemoteTabView: View {
     }
 
     private var titledContent: some View {
-        content
+        VStack(spacing: 0) {
+            Picker("Control mode", selection: $mode) {
+                Label("Mouse", systemImage: "computermouse").tag(RemoteMode.mouse)
+                Label("Keyboard", systemImage: "keyboard").tag(RemoteMode.keyboard)
+                Label("Media", systemImage: "play.rectangle").tag(RemoteMode.remote)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            content
+        }
             .navigationTitle("PocketMouse")
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -92,35 +103,169 @@ struct PocketMousePanel: View {
     @Environment(\.hid) private var hid
     @AppStorage(HIDSettings.developerModeKey) private var developerMode = false
     @AppStorage(AppSettings.touchpadSensitivityKey) private var sensitivity = AppSettings.defaultPointerSensitivity
+    @AppStorage("pocketmouseTheme") private var theme = PocketTheme.ocean
+    @State private var focusMode = false
 
     var body: some View {
-        if hid.isActive || developerMode {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Label(hid.isActive ? "Bluetooth connected" : "Preview only", systemImage: "antenna.radiowaves.left.and.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(hid.isActive ? .green : .secondary)
-                    Spacer()
-                    Button("Setup", action: goToSetup)
+        Group {
+            if hid.isConnected || developerMode {
+                GeometryReader { geo in
+                    VStack(spacing: 14) {
+                        header
+                        if geo.size.width > geo.size.height {
+                            HStack(spacing: 14) {
+                                pad
+                                VStack(spacing: 10) {
+                                    shortcutGrid
+                                    speedControl
+                                }.frame(width: geo.size.width * 0.42)
+                            }
+                        } else {
+                            pad
+                            shortcutGrid
+                            speedControl
+                        }
+                    }
+                    .padding(16)
                 }
-                Text("Your wireless trackpad")
-                    .font(.title2.bold())
-                TrackpadPanel(hid: hid)
-                    .frame(maxHeight: .infinity)
-                Text("One finger to move • Tap to click • Two fingers to scroll")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                HStack {
-                    Image(systemName: "tortoise")
-                    Slider(value: $sensitivity, in: 0.5...3)
-                    Image(systemName: "hare")
-                }
-                .accessibilityLabel("Pointer sensitivity")
+            } else {
+                NotConnectedView(icon: "computermouse", goToSetup: goToSetup)
             }
-            .padding()
-        } else {
-            NotConnectedView(icon: "computermouse", goToSetup: goToSetup)
+        }
+        .background(theme.color.opacity(0.055).ignoresSafeArea())
+        .tint(theme.color)
+        #if os(iOS)
+        .fullScreenCover(isPresented: $focusMode) { focusScreen }
+        #else
+        .sheet(isPresented: $focusMode) { focusScreen.frame(minWidth: 440, minHeight: 500) }
+        #endif
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("TRACKPAD")
+                    .font(.caption.weight(.bold))
+                    .tracking(2)
+                    .foregroundColor(.secondary)
+                Label(hid.isConnected ? "Connected" : "Preview only",
+                      systemImage: hid.isConnected ? "checkmark.circle.fill" : "circle.dotted")
+                    .font(.headline)
+                    .foregroundColor(hid.isConnected ? .green : .secondary)
+            }
+            Spacer()
+            Menu {
+                Picker("Accent color", selection: $theme) {
+                    ForEach(PocketTheme.allCases, id: \.self) { item in
+                        Text(item.rawValue.capitalized).tag(item)
+                    }
+                }
+            } label: {
+                Image(systemName: "paintpalette")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .background(theme.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 13))
+            }
+            .accessibilityLabel("Accent color")
+            Button {
+                focusMode = true
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .background(theme.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 13))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Full screen trackpad")
+        }
+    }
+
+    private var pad: some View {
+        TrackpadPanel(hid: hid, accent: theme.color)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(hid.isConnected)
+    }
+
+    private var focusScreen: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Label(hid.isConnected ? "Connected" : "Disconnected",
+                      systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.headline)
+                    .foregroundColor(hid.isConnected ? .green : .secondary)
+                Spacer()
+                Button("Done") { focusMode = false }
+                    .buttonStyle(.borderedProminent)
+            }
+            pad
+            Text("One finger to move • Tap to click • Two fingers to scroll")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .padding(16)
+        .tint(theme.color)
+        .background(theme.color.opacity(0.055).ignoresSafeArea())
+    }
+
+    private var shortcutGrid: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("CHROME SHORTCUTS")
+                .font(.caption2.weight(.bold))
+                .tracking(1.5)
+                .foregroundColor(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                shortcut("Copy", "doc.on.doc") { hid.tap(.c, modifiers: .leftCtrl) }
+                shortcut("Paste", "clipboard") { hid.tap(.v, modifiers: .leftCtrl) }
+                shortcut("New tab", "plus.square") { hid.tap(.t, modifiers: .leftCtrl) }
+                shortcut("Back", "arrow.left") { hid.tap(.leftArrow, modifiers: .leftAlt) }
+                shortcut("Refresh", "arrow.clockwise") { hid.tap(.r, modifiers: .leftCtrl) }
+                shortcut("Play / pause", "playpause") { hid.tap(consumer: .playPause) }
+            }
+        }
+    }
+
+    private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            guard hid.isConnected else { return }
+            Haptics.tap()
+            action()
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                Text(title).font(.caption2.weight(.medium)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 53)
+            .foregroundColor(.primary)
+            .background(theme.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .disabled(!hid.isConnected)
+    }
+
+    private var speedControl: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "tortoise")
+            Slider(value: $sensitivity, in: AppSettings.pointerSensitivityRange)
+                .accessibilityLabel("Pointer speed")
+            Image(systemName: "hare")
+            Text(String(format: "%.1f", sensitivity))
+                .font(.caption.monospacedDigit())
+                .frame(minWidth: 30)
+        }
+        .foregroundColor(.secondary)
+    }
+}
+
+private enum PocketTheme: String, CaseIterable {
+    case ocean, mint, violet, sunset
+
+    var color: Color {
+        switch self {
+        case .ocean: return .blue
+        case .mint: return .teal
+        case .violet: return .purple
+        case .sunset: return .orange
         }
     }
 }
