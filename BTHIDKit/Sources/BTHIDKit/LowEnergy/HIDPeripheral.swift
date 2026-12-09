@@ -7,6 +7,7 @@ import SwiftUI
 public final class HIDPeripheral: NSObject, ObservableObject {
     @Published public private(set) var state: CBManagerState = .unknown
     @Published public private(set) var isAdvertising = false
+    @Published public private(set) var isInputPaused = false
     @Published public private(set) var isHIDServiceAdded = false
     @Published public private(set) var subscribedCentrals: [UUID: Set<CBUUID>] = [:]
     /// broadcasts skip inactive hosts
@@ -14,6 +15,15 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     @Published public private(set) var connectedCentrals: Set<UUID> = []
     @Published public private(set) var lastError: String?
     @Published public private(set) var batteryLevel: UInt8 = 100
+
+    public var hasInputSubscribers: Bool {
+        subscribedCentrals.contains { id, characteristics in
+            !inactiveCentrals.contains(id) &&
+                (characteristics.contains(GATT.report) ||
+                 characteristics.contains(GATT.bootMouseInputReport) ||
+                 characteristics.contains(GATT.bootKeyboardInputReport))
+        }
+    }
 
     public let profile: any HIDProfile
     private var identity: HIDIdentity {
@@ -48,7 +58,14 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     /// replayed on reads + new subscriptions
     private var cachedReports: [UInt8: Data]
 
-    private var pendingBroadcast: (Data, CBMutableCharacteristic)?
+    // Preserve ordered key/button down and up notifications under BLE backpressure.
+    private struct PendingNotification {
+        let data: Data
+        let characteristic: CBMutableCharacteristic
+        let recipients: [CBCentral]
+    }
+    private var pendingBroadcasts: [PendingNotification] = []
+    private let pendingLimit = 96
 
     public init(profile: any HIDProfile) {
         self.profile = profile
@@ -58,6 +75,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     public func start() {
+        isInputPaused = false
         isHIDServiceAllowed = true
         if pManager == nil {
             pManager = CBPeripheralManager(
@@ -75,6 +93,8 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     public func stop() {
+        isInputPaused = true
+        releaseAllInputs()
         isHIDServiceAllowed = false
         pManager?.stopAdvertising()
         isAdvertising = false
@@ -93,7 +113,8 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         isAdvertising = false
         isHIDServiceAdded = false
         isReadyToSendNotification = true
-        pendingBroadcast = nil
+        pendingBroadcasts.removeAll()
+        cachedReports = identity.seedReports
         batteryServiceObj = nil
         deviceInfoServiceObj = nil
         hidServiceObj = nil
@@ -111,13 +132,26 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     public func send(_ id: UInt8, _ data: Data) {
+        guard !isInputPaused else { return }
         broadcast(data, reportID: id)
-        if id == identity.boot?.keyboard {
+        if !isInputPaused, id == identity.boot?.keyboard {
             bootKeyboardInputChar.map { _ = updateValue(data, for: $0) }
         }
     }
 
+    /// Cancel queued input and send neutral reports while the link is still available.
+    public func releaseAllInputs() {
+        pendingBroadcasts.removeAll()
+        for (id, zero) in identity.seedReports.sorted(by: { $0.key < $1.key }) {
+            broadcast(zero, reportID: id)
+            if id == identity.boot?.keyboard, let char = bootKeyboardInputChar {
+                _ = updateValue(zero, for: char)
+            }
+        }
+    }
+
     public func toggleActive(_ uuid: UUID) {
+        releaseAllInputs()
         if inactiveCentrals.contains(uuid) {
             inactiveCentrals.remove(uuid)
         } else {
@@ -337,7 +371,8 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     private func broadcast(_ data: Data, reportID: UInt8) {
-        cachedReports[reportID] = data
+        // Relative motion must never be replayed on reads or subscriptions.
+        cachedReports[reportID] = reportID == identity.boot?.mouse ? (identity.seedReports[reportID] ?? data) : data
         guard let char = charsByReport[HIDReport(reportID, .input)] else { return }
         _ = updateValue(data, for: char)
     }
@@ -347,27 +382,42 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         guard let pManager else { return false }
         let recipients = activeRecipients()
         guard !recipients.isEmpty else { return false }
-        if !isReadyToSendNotification {
-            pendingBroadcast = (data, char)
+        let packet = PendingNotification(data: data, characteristic: char, recipients: recipients)
+        if !isReadyToSendNotification || !pendingBroadcasts.isEmpty {
+            if pendingBroadcasts.count >= pendingLimit {
+                // Never let an unbounded backlog replay old key presses after a stall.
+                isInputPaused = true
+                isHIDServiceAllowed = false
+                pManager.stopAdvertising()
+                isAdvertising = false
+                releaseAllInputs()
+                return false
+            }
+            pendingBroadcasts.append(packet)
             return false
         }
         let accepted = pManager.updateValue(data, for: char, onSubscribedCentrals: recipients)
         if !accepted {
             isReadyToSendNotification = false
-            pendingBroadcast = (data, char)
+            pendingBroadcasts.append(packet)
         }
         return accepted
     }
 
     private func drainPendingBroadcast() {
-        guard let (data, char) = pendingBroadcast, let pManager else { return }
-        pendingBroadcast = nil
-        let recipients = activeRecipients()
-        guard !recipients.isEmpty else { return }
-        let accepted = pManager.updateValue(data, for: char, onSubscribedCentrals: recipients)
-        if !accepted {
-            isReadyToSendNotification = false
-            pendingBroadcast = (data, char)
+        guard let pManager else { return }
+        while isReadyToSendNotification, let packet = pendingBroadcasts.first {
+            let recipients = packet.recipients.filter { subscribedCentrals[$0.identifier] != nil }
+            if recipients.isEmpty {
+                pendingBroadcasts.removeFirst()
+                continue
+            }
+            let accepted = pManager.updateValue(packet.data, for: packet.characteristic, onSubscribedCentrals: recipients)
+            if accepted {
+                pendingBroadcasts.removeFirst()
+            } else {
+                isReadyToSendNotification = false
+            }
         }
     }
 
@@ -418,6 +468,9 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         }
         if peripheral.state != .poweredOn {
             isAdvertising = false
+            pendingBroadcasts.removeAll()
+            cachedReports = identity.seedReports
+            isReadyToSendNotification = true
         }
     }
 
@@ -464,7 +517,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         _trace("subscribe: \(central.identifier) -> \(characteristic.uuid)")
         let boot = identity.boot
         if let report = report(forCharacteristic: characteristic),
-           let cached = cachedReports[report.id],
+           let cached = identity.seedReports[report.id] ?? cachedReports[report.id],
            let char = charsByReport[report]
         {
             _ = updateValue(cached, for: char)
@@ -502,7 +555,12 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         } else {
             subscribedCentrals[central.identifier] = chars
         }
-        if subscribedCentrals.isEmpty { profile.disconnect() }
+        if subscribedCentrals.isEmpty {
+            pendingBroadcasts.removeAll()
+            cachedReports = identity.seedReports
+            isReadyToSendNotification = true
+            profile.disconnect()
+        }
     }
 
     public func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {

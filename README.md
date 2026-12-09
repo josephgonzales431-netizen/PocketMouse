@@ -2,6 +2,18 @@
 
 PocketMouse is an independent, open-source personal-use fork of [Bluetooth HID Remote](https://github.com/jqssun/darwin-bt-remote) by jqssun. It adds a mouse-first interface for controlling a paired Chromebook from an iPhone. The original Bluetooth implementation and AGPL-3.0-only license remain intact. This fork is not the upstream App Store app. Personal test builds are unsigned and require compatible signing before installation. No public App Store release is planned without resolving licensing and signing requirements.
 
+## Version 0.3.0 — stability-first iPhone redesign
+
+- Ordered, bounded BLE notification buffering instead of overwriting one pending report.
+- Neutral reports on pause and lifecycle transitions; no stale relative mouse movement on subscription.
+- New touch state machine separates one-finger pointer motion from two-finger wheel input.
+- Dedicated scroll strip, explicit pause/resume, and mouse-only default dashboard.
+- Keyboard is a separate, deliberate-send sheet. Modifier-based quick shortcuts are temporarily removed.
+- Original artwork and custom dashboard; retains attribution and AGPL-3.0-only license.
+- The 0.2.0 build is retained in `backup-v0.2.0`; 0.1.0 remains in `backup-v0.1.0-tested`.
+
+This is an experimental stability update. Release delivery cannot be guaranteed if a host disconnects abruptly. Test on a blank browser tab, pause control before disconnecting, and disable Bluetooth on the host if input gets stuck. No claims of fixed hardware behavior until tested.
+
 ## Version 0.2.0 — personal test upgrade
 
 - Mouse-first dashboard with full-screen focus mode, direct mode switching, and four accent colors.

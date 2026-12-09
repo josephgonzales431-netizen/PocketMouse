@@ -46,8 +46,8 @@ struct HIDInput {
     }
 
     func scroll(_ wheel: Int8) {
+        guard wheel != 0 else { return }
         sendMouse(MouseReport(wheel: wheel))
-        sendMouse(.zero)
     }
 
     func type(_ character: Character) {
