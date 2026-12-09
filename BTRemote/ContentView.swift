@@ -25,7 +25,7 @@ struct ContentView: View {
                 .tabItem { Label(L10n.Tab.setup, systemImage: "gearshape") }
                 .tag(Tab.setup)
             RemoteTabView(goToSetup: { tab = .setup })
-                .tabItem { Label(L10n.Tab.remote, systemImage: "keyboard") }
+                .tabItem { Label("Control", systemImage: "computermouse") }
                 .tag(Tab.remote)
             SettingsView()
                 .tabItem { Label(L10n.Tab.settings, systemImage: "slider.horizontal.3") }
