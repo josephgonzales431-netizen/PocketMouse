@@ -36,7 +36,7 @@ struct SetupView: View {
             NavigationStack {
                 form
                     .formStyle(.grouped)
-                    .navigationTitle(L10n.App.title)
+                    .navigationTitle("PocketMouse")
             }
             .onDisappear { directInput.stop() }
             .onChange(of: hid.isActive) { isActive in
@@ -44,7 +44,7 @@ struct SetupView: View {
             }
         #else
             NavigationView {
-                form.navigationTitle(L10n.App.title)
+                form.navigationTitle("PocketMouse")
             }
             .navigationViewStyle(.stack)
             .onChange(of: hid.isActive) { isActive in
@@ -55,6 +55,16 @@ struct SetupView: View {
 
     private var form: some View {
         Form {
+            if !hid.isConnected {
+                Section {
+                    Label("Pair from your Chromebook’s Bluetooth settings.", systemImage: "laptopcomputer")
+                    Text("Keep PocketMouse open, then choose Pair new device on your Chromebook. You do not need to scan for devices here.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } header: {
+                    Text("Quick connect")
+                }
+            }
             guideSection
             #if os(macOS)
                 transportSection
