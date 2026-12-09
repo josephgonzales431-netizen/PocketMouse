@@ -2,6 +2,17 @@
 
 PocketMouse is an independent, open-source personal-use fork of [Bluetooth HID Remote](https://github.com/jqssun/darwin-bt-remote) by jqssun. It adds a mouse-first interface for controlling a paired Chromebook from an iPhone. The original Bluetooth implementation is credited and has been modified for safer input handling; the AGPL-3.0-only license remains intact. This fork is not the upstream App Store app. Personal test builds are unsigned and require compatible signing before installation. No public App Store release is planned without resolving licensing and signing requirements.
 
+## Version 0.5.2 — idle connection recovery
+
+- Foreground subscription checks every five seconds, with recurring discovery retries after a lost connection.
+- Keep the iPhone awake during initial recovery if enabled; respect manual Pause and backgrounding.
+- Only send an idle battery-level notification to a subscribed host; never synthesize pointer movement or keypresses to keep a computer awake.
+- Route reports only to actual characteristic subscribers; clear stale queues when input subscriptions disappear.
+- Explicit Restart Bluetooth session action without deleting pairings.
+- Keeps the existing gestures, map controls and themes; previous device-tested 0.5.1 preserved in `backup-v0.5.1-tested`.
+
+An iOS peripheral cannot guarantee that a sleeping or disconnected computer will reconnect. Idle monitoring and restart require real-device validation.
+
 ## Version 0.5.1 — reconnection recovery
 
 - Reconcile input subscriptions with CoreBluetooth, retry discovery a limited number of times on launch/resume, and request GATT service rediscovery when no input subscribers are available.

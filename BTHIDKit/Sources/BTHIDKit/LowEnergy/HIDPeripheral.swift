@@ -119,10 +119,13 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         let previouslyConnected = hasInputSubscribers
         centralObjects = objects
         if subscribedCentrals != subscriptions { subscribedCentrals = subscriptions }
-        connectedCentrals = Set(objects.keys)
-        inactiveCentrals.formIntersection(connectedCentrals)
+        let connectedIDs = Set(objects.keys)
+        if connectedCentrals != connectedIDs { connectedCentrals = connectedIDs }
+        let inactiveIDs = inactiveCentrals.intersection(connectedIDs)
+        if inactiveCentrals != inactiveIDs { inactiveCentrals = inactiveIDs }
         if !hasInputSubscribers {
             pendingBroadcasts.removeAll()
+            isReadyToSendNotification = true
             cachedReports = identity.seedReports
         } else if !previouslyConnected {
             releaseAllInputs()
@@ -144,6 +147,26 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         // A service change can prompt a host with a cached GATT database to rediscover services.
         serviceChangedArmed = false
         scheduleServiceChanged()
+    }
+
+    /// An explicit recovery action; does not delete Bluetooth pairings.
+    /// Only call when the user requests a restart of the local session.
+    public func restartInputSession() {
+        releaseAllInputs()
+        pManager?.stopAdvertising()
+        if pManager?.state == .poweredOn { pManager?.removeAllServices() }
+        pManager?.delegate = nil
+        _resetForRestart()
+        lastError = nil
+        start()
+    }
+
+    /// Send only the current battery level if a host subscribes, never synthetic mouse or keyboard input.
+    public func idleBatteryNotification() {
+        guard state == .poweredOn, !isInputPaused, hasInputSubscribers,
+              pendingBroadcasts.isEmpty, isReadyToSendNotification,
+              let char = batteryLevelChar else { return }
+        _ = updateValue(Data([batteryLevel]), for: char)
     }
 
     public func promptPowerAlert() {
@@ -426,7 +449,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     @discardableResult
     private func updateValue(_ data: Data, for char: CBMutableCharacteristic) -> Bool {
         guard let pManager else { return false }
-        let recipients = activeRecipients()
+        let recipients = (char.subscribedCentrals ?? []).filter { !inactiveCentrals.contains($0.identifier) }
         guard !recipients.isEmpty else { return false }
         let packet = PendingNotification(data: data, characteristic: char, recipients: recipients)
         if !isReadyToSendNotification || !pendingBroadcasts.isEmpty {
@@ -453,7 +476,10 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     private func drainPendingBroadcast() {
         guard let pManager else { return }
         while isReadyToSendNotification, let packet = pendingBroadcasts.first {
-            let recipients = packet.recipients.filter { subscribedCentrals[$0.identifier] != nil }
+            let requested = Set(packet.recipients.map { $0.identifier })
+            let recipients = (packet.characteristic.subscribedCentrals ?? []).filter {
+                requested.contains($0.identifier) && !inactiveCentrals.contains($0.identifier)
+            }
             if recipients.isEmpty {
                 pendingBroadcasts.removeFirst()
                 continue
@@ -624,7 +650,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         } else {
             subscribedCentrals[central.identifier] = chars
         }
-        if subscribedCentrals.isEmpty {
+        if !hasInputSubscribers {
             pendingBroadcasts.removeAll()
             cachedReports = identity.seedReports
             isReadyToSendNotification = true
