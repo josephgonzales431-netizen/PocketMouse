@@ -1,13 +1,14 @@
+import BTHIDKit
 import SwiftUI
 
 enum RemoteMode: String {
-    case keyboard, remote
+    case mouse, keyboard, remote
 }
 
 struct RemoteTabView: View {
     let goToSetup: () -> Void
 
-    @AppStorage(AppSettings.remoteModeKey) private var mode = RemoteMode.keyboard
+    @AppStorage(AppSettings.remoteModeKey) private var mode = RemoteMode.mouse
     @AppStorage(AppSettings.liveTypingKey) private var liveTyping = true
 
     var body: some View {
@@ -21,7 +22,7 @@ struct RemoteTabView: View {
 
     private var titledContent: some View {
         content
-            .navigationTitle(L10n.Tab.remote)
+            .navigationTitle("PocketMouse")
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -31,6 +32,7 @@ struct RemoteTabView: View {
     @ViewBuilder
     private var content: some View {
         switch mode {
+        case .mouse: PocketMousePanel(goToSetup: goToSetup)
         case .keyboard: KeyboardView(goToSetup: goToSetup)
         case .remote: RemoteView(goToSetup: goToSetup)
         }
@@ -41,6 +43,7 @@ struct RemoteTabView: View {
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 Picker(L10n.Remote.mode, selection: $mode) {
+                    Label("Mouse", systemImage: "computermouse").tag(RemoteMode.mouse)
                     Label(L10n.Tab.keyboard, systemImage: "keyboard").tag(RemoteMode.keyboard)
                     Label(L10n.Tab.remote, systemImage: "gamecontroller").tag(RemoteMode.remote)
                 }
@@ -82,3 +85,42 @@ struct NotConnectedView: View {
         RemoteTabView(goToSetup: {})
     }
 #endif
+
+
+struct PocketMousePanel: View {
+    let goToSetup: () -> Void
+    @Environment(\.hid) private var hid
+    @AppStorage(HIDSettings.developerModeKey) private var developerMode = false
+    @AppStorage(AppSettings.touchpadSensitivityKey) private var sensitivity = AppSettings.defaultPointerSensitivity
+
+    var body: some View {
+        if hid.isActive || developerMode {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Label(hid.isActive ? "Bluetooth connected" : "Preview only", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(hid.isActive ? .green : .secondary)
+                    Spacer()
+                    Button("Setup", action: goToSetup)
+                }
+                Text("Your wireless trackpad")
+                    .font(.title2.bold())
+                TrackpadPanel(hid: hid)
+                    .frame(maxHeight: .infinity)
+                Text("One finger to move • Tap to click • Two fingers to scroll")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                HStack {
+                    Image(systemName: "tortoise")
+                    Slider(value: $sensitivity, in: 0.5...3)
+                    Image(systemName: "hare")
+                }
+                .accessibilityLabel("Pointer sensitivity")
+            }
+            .padding()
+        } else {
+            NotConnectedView(icon: "computermouse", goToSetup: goToSetup)
+        }
+    }
+}
