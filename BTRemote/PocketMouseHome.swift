@@ -11,6 +11,8 @@ struct PocketMouseHome: View {
     @AppStorage(AppSettings.touchpadSensitivityKey) private var speed = AppSettings.defaultPointerSensitivity
     @AppStorage(AppSettings.scrollSensitivityKey) private var scrollSpeed = AppSettings.defaultScrollSensitivity
     @AppStorage("pocketmousePaletteV3") private var palette = PMPalette.lagoon
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("pmAnimateRGB") private var animateRGB = true
     @State private var panel: Panel?
     @State private var scrollOffset: CGFloat = 0
     @State private var remainder: CGFloat = 0
@@ -59,13 +61,13 @@ struct PocketMouseHome: View {
             }
             .padding(16)
         }
-        .background(LinearGradient(colors: [palette.background, Color(red: 0.035, green: 0.045, blue: 0.075)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
-        .foregroundColor(.white)
-        .preferredColorScheme(.dark)
+        .background(LinearGradient(colors: [palette.background, palette.base], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
+        .foregroundColor(palette.ink)
+        .preferredColorScheme(palette.scheme)
         .tint(palette.accent)
         .sheet(item: $panel, onDismiss: { bluetooth.releaseAllInputs() }) { selected in
             switch selected {
-            case .keyboard: PMKeyboard(accent: palette.accent)
+            case .keyboard: PMKeyboard(accent: palette.accent, scheme: palette.scheme)
             case .preferences: preferences
             case .media: mediaPanel
             case .tutorial: tutorial
@@ -155,7 +157,7 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 07").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(.white.opacity(0.55))
+                Text("WIRELESS CONTROL / 07").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
             }
             Spacer(minLength: 0)
             if batteryLevel >= 0 {
@@ -166,7 +168,7 @@ struct PocketMouseHome: View {
             }
             Button { resetDrag(); panel = .preferences } label: {
                 Image(systemName: "slider.horizontal.3").font(.title3)
-                    .frame(width: 44, height: 44).background(.white.opacity(0.09), in: Circle())
+                    .frame(width: 44, height: 44).background(palette.card, in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Preferences")
@@ -179,7 +181,7 @@ struct PocketMouseHome: View {
             Circle().fill(ready ? palette.accent : .orange).frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 3) {
                 Text(ready ? "Ready to control" : (bluetooth.isInputPaused ? "Control paused" : (recoveryTimedOut ? "Connection not restored" : "Connecting…"))).font(.subheadline.bold()).lineLimit(1)
-                Text(ready ? "Bluetooth HID" : (bluetooth.isInputPaused ? "Tap Resume or Reconnect" : (recoveryTimedOut ? "Check computer Bluetooth" : "Waiting for Bluetooth HID"))).font(.caption2).foregroundColor(.white.opacity(0.6))
+                Text(ready ? "Bluetooth HID" : (bluetooth.isInputPaused ? "Tap Resume or Reconnect" : (recoveryTimedOut ? "Check computer Bluetooth" : "Waiting for Bluetooth HID"))).font(.caption2).foregroundColor(palette.ink.opacity(0.65))
             }
             Spacer(minLength: 0)
             Button {
@@ -198,7 +200,7 @@ struct PocketMouseHome: View {
                 Label(ready ? "Pause" : (connected ? "Resume" : "Reconnect"), systemImage: ready ? "pause.fill" : "antenna.radiowaves.left.and.right")
                     .font(.caption.bold())
                     .padding(.horizontal, 13).padding(.vertical, 11)
-                    .foregroundColor(ready ? .white : .black)
+                    .foregroundColor(ready ? .white : palette.buttonInk)
                     .background(ready ? Color.red.opacity(0.76) : palette.accent, in: Capsule())
             }.buttonStyle(.plain)
         }
@@ -218,7 +220,7 @@ struct PocketMouseHome: View {
         }
         }
         .padding(12)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20))
+        .background(palette.card, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var trackpad: some View {
@@ -226,11 +228,17 @@ struct PocketMouseHome: View {
             if leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragMode && !dragInProgress).opacity(dragMode || dragInProgress ? 0.35 : 1) }
             ZStack {
                 RoundedRectangle(cornerRadius: 27).fill(LinearGradient(colors: [palette.surface, palette.background], startPoint: .topLeading, endPoint: .bottomTrailing))
-                RoundedRectangle(cornerRadius: 27).strokeBorder(palette.accent.opacity(0.46), lineWidth: 1)
+                if palette == .rgb {
+                    PMRGBBorder(animated: animateRGB && !reduceMotion && phase == .active)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else {
+                    RoundedRectangle(cornerRadius: 27).strokeBorder(palette.accent.opacity(0.46), lineWidth: 1)
+                }
                 VStack(spacing: 9) {
                     Image(systemName: dragMode ? "hand.point.up.left.fill" : "hand.draw").font(.system(size: 36, weight: .light)).foregroundColor(palette.accent)
                     Text(dragMode || dragInProgress ? "DRAG MODE" : "TRACKPAD").font(.system(size: 12, weight: .bold, design: .monospaced)).tracking(2.5)
-                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (workMode ? "Two-finger swipe or pinch to zoom" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll"))).font(.caption2).foregroundColor(.white.opacity(0.65)).multilineTextAlignment(.center)
+                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (workMode ? "Two-finger swipe or pinch to zoom" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll"))).font(.caption2).foregroundColor(palette.ink.opacity(0.65)).multilineTextAlignment(.center)
                 }.allowsHitTesting(false)
                 TouchpadView(moveSensitivity: speed, scrollSensitivity: scrollSpeed,
                     onMove: { dx, dy in if ready && !dragInProgress { hid.move(dx: dx, dy: dy) } },
@@ -288,7 +296,7 @@ struct PocketMouseHome: View {
             }.buttonStyle(.plain)
         }
         .padding(5).foregroundColor(palette.accent)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 19))
+        .background(palette.card, in: RoundedRectangle(cornerRadius: 19))
         .allowsHitTesting(ready)
     }
 
@@ -306,7 +314,7 @@ struct PocketMouseHome: View {
                     Text(dragMode ? "DRAG ON" : "DRAG").font(.caption2.weight(.heavy))
                 }
                 .frame(maxWidth: .infinity).frame(height: 51)
-                .foregroundColor(dragMode ? .black : palette.accent)
+                .foregroundColor(dragMode ? palette.buttonInk : palette.accent)
                 .background(dragMode ? palette.accent : palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 17))
             }
             .buttonStyle(.plain)
@@ -326,7 +334,7 @@ struct PocketMouseHome: View {
                 Image(systemName: "computermouse").font(.title3)
                 Text(title).font(.caption.weight(.heavy))
             }
-            .frame(maxWidth: .infinity).frame(height: 51).foregroundColor(.black)
+            .frame(maxWidth: .infinity).frame(height: 51).foregroundColor(palette.buttonInk)
             .background(palette.accent, in: RoundedRectangle(cornerRadius: 17))
         }.buttonStyle(.plain).disabled(!ready || dragMode || dragInProgress).opacity(ready && !dragMode && !dragInProgress ? 1 : 0.46)
     }
@@ -366,7 +374,7 @@ struct PocketMouseHome: View {
                 Text(title).font(.system(size: 9, weight: .semibold)).lineLimit(1)
             }
             .frame(maxWidth: .infinity).frame(height: 51)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 15))
+            .background(palette.card, in: RoundedRectangle(cornerRadius: 15))
         }.buttonStyle(.plain).disabled(!ready || dragMode || dragInProgress).opacity(ready && !dragMode && !dragInProgress ? 1 : 0.46)
     }
 
@@ -378,7 +386,7 @@ struct PocketMouseHome: View {
             } label: {
                 Label(dragMode ? "Stop pan" : "Pan map", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
                     .font(.caption.bold()).frame(maxWidth: .infinity).frame(height: 44)
-                    .foregroundColor(dragMode ? .black : palette.accent)
+                    .foregroundColor(dragMode ? palette.buttonInk : palette.accent)
                     .background(dragMode ? palette.accent : palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             }.buttonStyle(.plain).disabled(!ready || dragInProgress)
             tool("Zoom +", "plus.magnifyingglass") { hid.scroll(1) }
@@ -407,7 +415,7 @@ struct PocketMouseHome: View {
             }.padding(24)
             .navigationTitle("Media").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { panel = nil } } }
-        }.navigationViewStyle(.stack).preferredColorScheme(.dark).tint(palette.accent)
+        }.navigationViewStyle(.stack).preferredColorScheme(palette.scheme).tint(palette.accent)
     }
 
     private var tutorial: some View {
@@ -427,7 +435,7 @@ struct PocketMouseHome: View {
                 }.padding(24)
             }
             .navigationTitle("Getting started").navigationBarTitleDisplayMode(.inline)
-        }.navigationViewStyle(.stack).preferredColorScheme(.dark).tint(palette.accent)
+        }.navigationViewStyle(.stack).preferredColorScheme(palette.scheme).tint(palette.accent)
     }
 
     private var preferences: some View {
@@ -441,12 +449,21 @@ struct PocketMouseHome: View {
                             Button { palette = item } label: {
                                 HStack {
                                     Circle().fill(item.accent).frame(width: 24, height: 24)
-                                    Text(item.rawValue.capitalized).font(.subheadline.bold())
+                                    .overlay {
+                                        if item == .rgb {
+                                            Circle().fill(AngularGradient(colors: PMRGBBorder.colors, center: .center))
+                                        }
+                                    }
+                                    Text(item == .rgb ? "RGB" : item.rawValue.capitalized).font(.subheadline.bold()).foregroundColor(item.ink)
                                     Spacer(minLength: 0)
-                                    if palette == item { Image(systemName: "checkmark.circle.fill") }
+                                    if palette == item { Image(systemName: "checkmark.circle.fill").foregroundColor(item.accent) }
                                 }.padding(12).background(item.surface, in: RoundedRectangle(cornerRadius: 13))
                             }.buttonStyle(.plain)
                         }
+                    }
+                    if palette == .rgb {
+                        Toggle("Animated RGB lighting", isOn: $animateRGB)
+                        Text("Slowly rotating color lighting. Reduce Motion is respected.").font(.caption).foregroundColor(.secondary)
                     }
                     Text("POINTER SPEED").font(.caption.bold()).tracking(2)
                     Slider(value: $speed, in: AppSettings.pointerSensitivityRange)
@@ -484,12 +501,17 @@ struct PocketMouseHome: View {
             }
             .navigationTitle("Preferences").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { panel = nil } } }
-        }.navigationViewStyle(.stack).preferredColorScheme(.dark).tint(palette.accent)
+        }.navigationViewStyle(.stack).preferredColorScheme(palette.scheme).tint(palette.accent)
     }
 }
 
 private enum PMPalette: String, CaseIterable {
-    case lagoon, ember, ultraviolet, rose, arctic
+    case lagoon, ember, ultraviolet, rose, arctic, light, rgb
+    var scheme: ColorScheme { self == .light ? .light : .dark }
+    var ink: Color { self == .light ? Color(red: 0.08, green: 0.14, blue: 0.22) : .white }
+    var buttonInk: Color { self == .light ? .white : .black }
+    var card: Color { self == .light ? Color(red: 0.87, green: 0.92, blue: 0.97) : .white.opacity(0.08) }
+    var base: Color { self == .light ? .white : Color(red: 0.035, green: 0.045, blue: 0.075) }
     var accent: Color {
         switch self {
         case .lagoon: return Color(red: 0.28, green: 0.94, blue: 0.77)
@@ -497,6 +519,8 @@ private enum PMPalette: String, CaseIterable {
         case .ultraviolet: return Color(red: 0.77, green: 0.62, blue: 1)
         case .rose: return Color(red: 1, green: 0.48, blue: 0.65)
         case .arctic: return Color(red: 0.48, green: 0.79, blue: 1)
+        case .light: return Color(red: 0.06, green: 0.34, blue: 0.73)
+        case .rgb: return Color(red: 0.72, green: 0.83, blue: 1)
         }
     }
     var background: Color {
@@ -506,6 +530,8 @@ private enum PMPalette: String, CaseIterable {
         case .ultraviolet: return Color(red: 0.14, green: 0.075, blue: 0.25)
         case .rose: return Color(red: 0.23, green: 0.075, blue: 0.15)
         case .arctic: return Color(red: 0.065, green: 0.14, blue: 0.27)
+        case .light: return Color(red: 0.94, green: 0.97, blue: 1)
+        case .rgb: return Color(red: 0.055, green: 0.06, blue: 0.10)
         }
     }
     var surface: Color {
@@ -515,12 +541,31 @@ private enum PMPalette: String, CaseIterable {
         case .ultraviolet: return Color(red: 0.25, green: 0.15, blue: 0.44)
         case .rose: return Color(red: 0.38, green: 0.14, blue: 0.25)
         case .arctic: return Color(red: 0.14, green: 0.25, blue: 0.42)
+        case .light: return Color(red: 0.86, green: 0.92, blue: 0.99)
+        case .rgb: return Color(red: 0.10, green: 0.11, blue: 0.17)
+        }
+    }
+}
+
+private struct PMRGBBorder: View {
+    let animated: Bool
+    static let colors: [Color] = [.pink, .purple, .blue, .cyan, .green, .yellow, .orange, .pink]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animated)) { context in
+            let angle = animated ? (context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9) * 360 : 0
+            let gradient = AngularGradient(gradient: Gradient(colors: Self.colors), center: .center, angle: .degrees(angle))
+            ZStack {
+                RoundedRectangle(cornerRadius: 27).strokeBorder(gradient, lineWidth: 5).blur(radius: 7).opacity(0.52)
+                RoundedRectangle(cornerRadius: 27).strokeBorder(gradient, lineWidth: 2.5)
+            }
         }
     }
 }
 
 private struct PMKeyboard: View {
     let accent: Color
+    let scheme: ColorScheme
     @EnvironmentObject private var bluetooth: HIDPeripheral
     @Environment(\.hid) private var hid
     @Environment(\.dismiss) private var dismiss
@@ -548,7 +593,7 @@ private struct PMKeyboard: View {
             .navigationTitle("Keyboard").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { cancel(); dismiss() } } }
         }
-        .navigationViewStyle(.stack).preferredColorScheme(.dark).tint(accent)
+        .navigationViewStyle(.stack).preferredColorScheme(scheme).tint(accent)
         .onDisappear { cancel() }
         .onChange(of: phase) { if $0 != .active { cancel() } }
         .onChange(of: ready) { if !$0 { cancel() } }
@@ -557,7 +602,7 @@ private struct PMKeyboard: View {
     private func key(_ label: String, _ code: Keycode) -> some View {
         Button { if ready && !sending { hid.tap(code) } } label: {
             Text(label).font(.subheadline.bold()).frame(maxWidth: .infinity).padding(.vertical, 12)
-                .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain).disabled(!ready || sending)
     }
 
