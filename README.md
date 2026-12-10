@@ -156,3 +156,7 @@ Unified scroll and pinch gestures without a map mode. No time-gated wheel thrott
 ## Version 0.5.4
 
 Sunset Beach theme with procedural animated ocean waves, golden reflection, and shoreline, with a separate animation toggle. Existing gesture and RGB code retained. Opt in to iOS peripheral state preservation/restoration and adopt restored GATT services when available; expose connection diagnostics and explicit saved-connection refresh. No pairing keys are deleted and no promise of force-quit or update recovery is made. Verify with the paired computer.
+
+### Real Sunset Beach (build 12)
+
+Replaces the animated illustration with a bundled, muted portrait video from real sunset footage, with a still-photo fallback when motion is disabled. The Actions build prepares the H.264 loop and embeds the clip and poster in the unsigned IPA. No network playback. See [footage credit and license](BEACH_FOOTAGE_LICENSE.md). The existing 0.5.4 Bluetooth changes and tested gestures are unchanged.

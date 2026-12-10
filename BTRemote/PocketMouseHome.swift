@@ -1,5 +1,6 @@
 #if os(iOS)
 import BTHIDKit
+import AVFoundation
 import Combine
 import SwiftUI
 import UIKit
@@ -71,7 +72,7 @@ struct PocketMouseHome: View {
                 if palette == .rgb {
                     PMRGBLighting(effect: rgbEffect, speed: rgbSpeed, animated: animateRGB && !reduceMotion && phase == .active, border: false, touchAt: rgbTouch ? rgbTouchAt : nil)
                 } else if palette == .sunset {
-                    PMSunsetBeach(animated: animateBeach && !reduceMotion && phase == .active)
+                    PMRealBeach(animated: animateBeach && !reduceMotion && phase == .active && panel == nil)
                 }
             }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -170,7 +171,7 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 11").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
+                Text("WIRELESS CONTROL / 12").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
             }
             Spacer(minLength: 0)
             if batteryLevel >= 0 {
@@ -484,10 +485,12 @@ struct PocketMouseHome: View {
                     }
                     if palette == .sunset {
                         Toggle("Animate ocean waves", isOn: $animateBeach)
-                        PMSunsetBeach(animated: animateBeach && !reduceMotion && phase == .active)
+                        PMRealBeach(animated: animateBeach && !reduceMotion && phase == .active)
                             .frame(height: 130).clipShape(RoundedRectangle(cornerRadius: 16))
                             .allowsHitTesting(false).accessibilityHidden(true)
-                        Text("A golden sunset and gentle rolling ocean waves. Reduce Motion is respected.").font(.caption).foregroundColor(.secondary)
+                        Text("Real ocean footage, muted and looped offline. Motion stops when disabled or when Reduce Motion is enabled.").font(.caption).foregroundColor(.secondary)
+                        Link("Beach footage: Joaquim Baeta · CC BY 4.0 (cropped, shortened, muted and compressed)", destination: URL(string: "https://commons.wikimedia.org/wiki/File:Sunset_in_Pantai_Kukup.webm")!).font(.caption2)
+                        Link("Video license", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!).font(.caption2)
                     }
                     Text("POINTER SPEED").font(.caption.bold()).tracking(2)
                     Slider(value: $speed, in: AppSettings.pointerSensitivityRange)
@@ -583,6 +586,81 @@ private enum PMPalette: String, CaseIterable {
 }
 
 // Render only the decorative scene; the touchpad remains a separate view.
+private struct PMRealBeach: View {
+    let animated: Bool
+    private var movie: URL? { Bundle.main.url(forResource: "SunsetBeach", withExtension: "mp4") }
+    private var poster: UIImage? {
+        guard let url = Bundle.main.url(forResource: "SunsetBeachPoster", withExtension: "jpg") else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let poster {
+                    Image(uiImage: poster).resizable().scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                } else {
+                    PMSunsetBeach(animated: false)
+                }
+                if animated, let movie {
+                    PMBeachVideo(url: movie)
+                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                }
+                LinearGradient(colors: [Color.black.opacity(0.32), Color.black.opacity(0.10), Color.black.opacity(0.34)], startPoint: .top, endPoint: .bottom)
+            }.clipped()
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct PMBeachVideo: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> BeachSurface {
+        let view = BeachSurface()
+        view.configure(url: url)
+        return view
+    }
+
+    func updateUIView(_ uiView: BeachSurface, context: Context) {}
+
+    static func dismantleUIView(_ uiView: BeachSurface, coordinator: ()) {
+        uiView.stop()
+    }
+
+    final class BeachSurface: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        private var player: AVQueuePlayer?
+        private var looper: AVPlayerLooper?
+
+        func configure(url: URL) {
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            let queue = AVQueuePlayer()
+            queue.isMuted = true
+            queue.allowsExternalPlayback = false
+            let item = AVPlayerItem(url: url)
+            looper = AVPlayerLooper(player: queue, templateItem: item)
+            player = queue
+            if let video = layer as? AVPlayerLayer {
+                video.videoGravity = .resizeAspectFill
+                video.player = queue
+            }
+            queue.play()
+        }
+
+        func stop() {
+            player?.pause()
+            looper?.disableLooping()
+            looper = nil
+            player?.removeAllItems()
+            (layer as? AVPlayerLayer)?.player = nil
+            player = nil
+        }
+    }
+}
+
+// Offline fallback for builds that do not contain the optional video resources.
 private struct PMSunsetBeach: View {
     let animated: Bool
 

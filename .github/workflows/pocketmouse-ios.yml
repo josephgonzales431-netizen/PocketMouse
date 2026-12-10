@@ -35,10 +35,14 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project BTRemote.xcodeproj -scheme BTRemote -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Prepare licensed sunset video
+        run: bash ci_scripts/prepare_sunset_beach.sh .build/BeachAssets
       - name: Package IPA
         run: |
           mkdir -p .build/Payload
           cp -R .build/DerivedData/Build/Products/Release-iphoneos/BTRemote.app .build/Payload/
+          cp .build/BeachAssets/SunsetBeach.mp4 .build/BeachAssets/SunsetBeachPoster.jpg .build/Payload/BTRemote.app/
+          cp BEACH_FOOTAGE_LICENSE.md .build/Payload/BTRemote.app/
           cd .build
           /usr/bin/zip -qry ../PocketMouse-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
