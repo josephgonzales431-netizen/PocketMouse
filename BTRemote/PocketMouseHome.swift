@@ -90,7 +90,7 @@ struct PocketMouseHome: View {
         .alert("Pair your computer", isPresented: $help) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Keep PocketMouse open. If your computer still shows Connected but the app does not, disconnect and reconnect PocketMouse in your computer’s Bluetooth settings. Try Refresh Bluetooth connection in Preferences before restarting the Bluetooth session. Forget and pair again only as a last resort. Pause control before disconnecting.")
+            Text("Keep PocketMouse open and tap Reconnect. This refreshes discovery without changing the paired HID services. On Chromebook, the saved mouse may reconnect automatically; the app cannot force the computer to connect. If it fails, copy the Bluetooth activity log in Preferences before trying Restart Bluetooth session.")
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -171,7 +171,7 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 12").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
+                Text("WIRELESS CONTROL / 13").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
             }
             Spacer(minLength: 0)
             if batteryLevel >= 0 {
@@ -202,11 +202,9 @@ struct PocketMouseHome: View {
                 if ready {
                     resumeAfterBackground = false
                     resetDrag()
-                    bluetooth.stop()
+                    bluetooth.suspendInputs()
                 } else {
-                    bluetooth.start()
-                    bluetooth.releaseAllInputs()
-                    bluetooth.retryInputConnection()
+                    bluetooth.recoverSavedConnection()
                     retryGeneration += 1
                 }
                 Haptics.tap()
@@ -511,6 +509,12 @@ struct PocketMouseHome: View {
                         retryGeneration += 1
                     }
                     Text(bluetooth.connectionDiagnostic).font(.caption2.monospaced()).foregroundColor(.secondary)
+                    DisclosureGroup("Bluetooth activity log") {
+                        Text(bluetooth.connectionLog).font(.caption2.monospaced()).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Copy Bluetooth log") { UIPasteboard.general.string = bluetooth.connectionLog }
+                        Text("The log records Bluetooth events and service identifiers, not your keystrokes or device addresses. No input subscription means the computer has not completed HID setup.").font(.caption).foregroundColor(.secondary)
+                    }
                     Button("Restart Bluetooth session") {
                         resetDrag()
                         panel = nil
@@ -531,7 +535,7 @@ struct PocketMouseHome: View {
                     Text("Bluetooth name: \(bluetooth.localName)").font(.subheadline)
                     Text("Backgrounding pauses control. Optional resume restarts advertising when you return; manual Pause stays paused. Pause before disconnecting from your computer.").font(.caption).foregroundColor(.secondary)
                     Link("Source code & original project attribution", destination: URL(string: "https://github.com/josephgonzales431-netizen/PocketMouse")!).font(.footnote)
-                    Text("PocketMouse 0.5.4 · Personal test build").font(.caption2).foregroundColor(.secondary)
+                    Text("PocketMouse 0.5.5 · Personal test build").font(.caption2).foregroundColor(.secondary)
                 }.padding(22)
             }
             .navigationTitle("Preferences").navigationBarTitleDisplayMode(.inline)

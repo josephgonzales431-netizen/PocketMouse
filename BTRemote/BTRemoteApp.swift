@@ -41,6 +41,7 @@ struct BTRemoteApp: App {
                     .environmentObject(deviceNames)
                     .environment(\.hid, hid)
                     .onAppear {
+                        lowEnergy.automaticServiceChangesEnabled = false
                         central.start()
                         if autoAdvertise { lowEnergy.start() }
                     }

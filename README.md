@@ -160,3 +160,7 @@ Sunset Beach theme with procedural animated ocean waves, golden reflection, and 
 ### Real Sunset Beach (build 12)
 
 Replaces the animated illustration with a bundled, muted portrait video from real sunset footage, with a still-photo fallback when motion is disabled. The Actions build prepares the H.264 loop and embeds the clip and poster in the unsigned IPA. No network playback. See [footage credit and license](BEACH_FOOTAGE_LICENSE.md). The existing 0.5.4 Bluetooth changes and tested gestures are unchanged.
+
+## Version 0.5.5 — saved-pairing recovery experiment
+
+The original HID service builders, report map, security permissions and gesture/appearance code are unchanged. Disable automatic temporary GATT service cycling in the iOS app. Manual reconnect refreshes advertising only; automatic retries are rate-limited and defer during host GATT activity. Pause suspends input without removing the advertisement or registered services. Preferences exposes a bounded, copyable Bluetooth event log with host read/write/subscription counts (no typed contents or central identifiers). This is a diagnostic recovery experiment, not a guaranteed fix: CoreBluetooth does not provide a peripheral API to force a disconnected host to reconnect. Explicit session restart remains available as a last resort. Prior build saved at backup-v0.5.4-beach-tested.

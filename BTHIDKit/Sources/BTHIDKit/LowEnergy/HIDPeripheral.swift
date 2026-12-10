@@ -15,6 +15,33 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     @Published public private(set) var connectedCentrals: Set<UUID> = []
     @Published public private(set) var lastError: String?
     @Published public private(set) var batteryLevel: UInt8 = 100
+    @Published public private(set) var connectionEvents: [String] = []
+    public var automaticServiceChangesEnabled = true
+    private var advertisingRequested = false
+    private var lastAdvertisingRestart: TimeInterval = -100
+    private var lastHostActivity: TimeInterval = -100
+    private var hostReads = 0
+    private var hostWrites = 0
+    private var hostSubscriptions = 0
+    private var hostUnsubscriptions = 0
+
+    private func connectionEvent(_ message: String) {
+        let stamp = Date().formatted(date: .omitted, time: .standard)
+        connectionEvents.append("\(stamp)  \(message)")
+        if connectionEvents.count > 18 { connectionEvents.removeFirst(connectionEvents.count - 18) }
+    }
+
+    public var connectionLog: String {
+        ([connectionDiagnostic, "Host callbacks: reads \(hostReads), writes \(hostWrites), subscribes \(hostSubscriptions), unsubscribes \(hostUnsubscriptions)"] + connectionEvents).joined(separator: "\n")
+    }
+
+    private func clearAttemptLog() {
+        hostReads = 0
+        hostWrites = 0
+        hostSubscriptions = 0
+        hostUnsubscriptions = 0
+        connectionEvents.removeAll()
+    }
 
     public var hasInputSubscribers: Bool {
         guard state == .poweredOn, isHIDServiceAdded else { return false }
@@ -107,6 +134,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         releaseAllInputs()
         isHIDServiceAllowed = false
         pManager?.stopAdvertising()
+        advertisingRequested = false
         isAdvertising = false
     }
 
@@ -137,8 +165,10 @@ public final class HIDPeripheral: NSObject, ObservableObject {
             isReadyToSendNotification = true
             cachedReports = identity.seedReports
         } else if !previouslyConnected {
+            connectionEvent("Live input subscription restored")
             releaseAllInputs()
         }
+        if previouslyConnected && !hasInputSubscribers { connectionEvent("Live input subscription lost") }
         return hasInputSubscribers
     }
 
@@ -150,10 +180,17 @@ public final class HIDPeripheral: NSObject, ObservableObject {
             installServices()
             return
         }
-        // Avoid changing the host's cached service handles on every retry.
+        // Give an in-progress GATT handshake time to finish. Refresh only
+        // advertising, never the service database or the saved bond.
+        guard !advertisingRequested else { return }
         if pManager?.isAdvertising != true {
             isAdvertising = false
             startAdvertisingNow()
+        } else {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastAdvertisingRestart >= 20 && now - lastHostActivity >= 15 {
+                refreshAdvertisement(reason: "Automatic discovery retry")
+            }
         }
     }
 
@@ -170,21 +207,31 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         return "\(radio) · \(isHIDServiceAdded ? "HID ready" : "HID waiting") · \(isAdvertising ? "Advertising" : "Not advertising") · \(input)" + (restoredSession ? " · Restored" : "") + (lastError.map { " · \($0)" } ?? "")
     }
 
-    /// Explicitly refresh discovery and request a one-time service change only
-    /// when the saved host has not subscribed. This does not erase pairing.
+    /// Refresh only the advertisement; do not alter GATT handles or bonds.
     public func recoverSavedConnection() {
-        start()
-        if refreshInputSubscriptions() { releaseAllInputs(); return }
-        guard state == .poweredOn, isHIDServiceAdded else { return }
-        pManager?.stopAdvertising()
-        isAdvertising = false
-        startAdvertisingNow()
+        clearAttemptLog()
+        connectionEvent("Manual reconnect requested")
         serviceChangeTask?.cancel()
-        serviceChangedArmed = true
-        serviceChangeTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
-            self?._cycleServiceChangedIfUnsubscribed()
+        serviceChangeTask = nil
+        start()
+        if refreshInputSubscriptions() {
+            connectionEvent("Existing input subscription found")
+            releaseAllInputs()
+            return
         }
+        guard state == .poweredOn, isHIDServiceAdded else { return }
+        refreshAdvertisement(reason: "Manual discovery retry")
+    }
+
+    private func refreshAdvertisement(reason: String) {
+        guard let manager = pManager, state == .poweredOn,
+              isHIDServiceAllowed, !isInputPaused, !advertisingRequested,
+              !hasInputSubscribers else { return }
+        lastAdvertisingRestart = ProcessInfo.processInfo.systemUptime
+        manager.stopAdvertising()
+        isAdvertising = false
+        connectionEvent(reason + " (services unchanged)")
+        startAdvertisingNow()
     }
 
     /// An explicit recovery action; does not delete Bluetooth pairings.
@@ -221,6 +268,9 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         profile.disconnect()
         pManager?.stopAdvertising()
         pManager = nil
+        advertisingRequested = false
+        lastAdvertisingRestart = -100
+        lastHostActivity = -100
         isAdvertising = false
         isHIDServiceAdded = false
         isReadyToSendNotification = true
@@ -281,7 +331,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
 
     /// cycle temp service to fix stale GATT cache
     public func scheduleServiceChanged() {
-        guard UserDefaults.standard.bool(forKey: HIDSettings.forceServiceChangedKey), !serviceChangedArmed else { return }
+        guard automaticServiceChangesEnabled, UserDefaults.standard.bool(forKey: HIDSettings.forceServiceChangedKey), !serviceChangedArmed else { return }
         serviceChangedArmed = true
         serviceChangeTask?.cancel()
         serviceChangeTask = Task { [weak self] in
@@ -291,7 +341,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     private func _cycleServiceChangedIfUnsubscribed() {
-        guard state == .poweredOn, isHIDServiceAllowed, !isInputPaused, !refreshInputSubscriptions() else { return }
+        guard automaticServiceChangesEnabled, state == .poweredOn, isHIDServiceAllowed, !isInputPaused, !refreshInputSubscriptions() else { return }
         _cycleServiceChanged()
     }
 
@@ -474,7 +524,11 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     private func startAdvertisingNow() {
-        guard let pManager, !isAdvertising else { return }
+        guard let pManager, pManager.state == .poweredOn, isHIDServiceAllowed,
+              !advertisingRequested else { return }
+        if pManager.isAdvertising { isAdvertising = true; return }
+        advertisingRequested = true
+        lastAdvertisingRestart = ProcessInfo.processInfo.systemUptime
         pManager.startAdvertising([
             CBAdvertisementDataLocalNameKey: localName,
             // hidService stays first
@@ -620,12 +674,15 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         pendingBroadcasts.removeAll()
         isReadyToSendNotification = true
         isAdvertising = peripheral.isAdvertising
+        connectionEvent("iOS restored the HID service database")
         _trace("Restored original HID service database")
     }
     #endif
 
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+        guard peripheral === pManager else { return }
         state = peripheral.state
+        connectionEvent("Bluetooth state: \(peripheral.state.rawValue)")
         _trace("CB state -> \(peripheral.state.rawValue)")
         if peripheral.state == .poweredOn, isHIDServiceAllowed {
             if restoreNeedsRebuild {
@@ -649,6 +706,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
             } else { installServices() }
         }
         if peripheral.state != .poweredOn {
+            advertisingRequested = false
             isAdvertising = false
             serviceChangeTask?.cancel()
             serviceChangeTask = nil
@@ -705,12 +763,17 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
     }
 
     public func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
+        guard peripheral === pManager else { return }
+        advertisingRequested = false
         if let error {
+            connectionEvent("Advertising failed: \(error.localizedDescription)")
             isAdvertising = false
             lastError = error.localizedDescription
             log.error("startAdvertising error: \(error.localizedDescription, privacy: .public)")
         } else {
-            isAdvertising = true
+            isAdvertising = peripheral.isAdvertising
+            lastError = nil
+            connectionEvent("Advertising started")
             _trace("advertising as \(localName)")
         }
     }
@@ -720,6 +783,9 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         central: CBCentral,
         didSubscribeTo characteristic: CBCharacteristic
     ) {
+        lastHostActivity = ProcessInfo.processInfo.systemUptime
+        hostSubscriptions += 1
+        connectionEvent("Host subscribed: \(characteristic.uuid.uuidString)")
         _trackInteraction(from: central)
         subscribedCentrals[central.identifier, default: []].insert(characteristic.uuid)
         _trace("subscribe: \(central.identifier) -> \(characteristic.uuid)")
@@ -751,6 +817,9 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
         central: CBCentral,
         didUnsubscribeFrom characteristic: CBCharacteristic
     ) {
+        lastHostActivity = ProcessInfo.processInfo.systemUptime
+        hostUnsubscriptions += 1
+        connectionEvent("Host unsubscribed: \(characteristic.uuid.uuidString)")
         _trace("unsubscribe: \(central.identifier) <- \(characteristic.uuid)")
         guard var chars = subscribedCentrals[central.identifier] else { return }
         chars.remove(characteristic.uuid)
@@ -776,6 +845,9 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        lastHostActivity = ProcessInfo.processInfo.systemUptime
+        hostReads += 1
+        if hostReads <= 8 || hostReads % 20 == 0 { connectionEvent("Host read: \(request.characteristic.uuid.uuidString)") }
         _trace("read: \(request.central.identifier) -> \(request.characteristic.uuid)")
         _trackInteraction(from: request.central)
         scheduleServiceChanged()
@@ -816,6 +888,9 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         for request in requests {
+            lastHostActivity = ProcessInfo.processInfo.systemUptime
+            hostWrites += 1
+            if hostWrites <= 8 || hostWrites % 20 == 0 { connectionEvent("Host wrote: \(request.characteristic.uuid.uuidString)") }
             _trace("write: \(request.central.identifier) -> \(request.characteristic.uuid)")
             _trackInteraction(from: request.central)
             handleWriteRequest(request)
