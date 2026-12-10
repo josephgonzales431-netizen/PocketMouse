@@ -54,6 +54,9 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     private var batteryLevelChar: CBMutableCharacteristic?
     private var serviceChangedObj: CBMutableService?
     private var serviceChangedArmed = false
+    private var restoreNeedsRebuild = false
+    private var restoredSession = false
+    private var serviceChangeTask: Task<Void, Never>?
     private static let serviceChangedGrace: UInt64 = 10_000_000_000
 
     /// replayed on reads + new subscriptions
@@ -79,11 +82,11 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         isInputPaused = false
         isHIDServiceAllowed = true
         if pManager == nil {
-            pManager = CBPeripheralManager(
-                delegate: self,
-                queue: nil,
-                options: [CBPeripheralManagerOptionShowPowerAlertKey: true]
-            )
+            var options: [String: Any] = [CBPeripheralManagerOptionShowPowerAlertKey: true]
+            #if os(iOS)
+            options[CBPeripheralManagerOptionRestoreIdentifierKey] = "io.github.josephgonzales431.pocketmouse.hid"
+            #endif
+            pManager = CBPeripheralManager(delegate: self, queue: nil, options: options)
         } else if state == .poweredOn {
             if isHIDServiceAdded {
                 startAdvertisingNow()
@@ -154,6 +157,36 @@ public final class HIDPeripheral: NSObject, ObservableObject {
         }
     }
 
+    public var connectionDiagnostic: String {
+        let input = hasInputSubscribers ? "Input subscribed" : "No input subscription"
+        let radio: String
+        switch state {
+        case .poweredOn: radio = "Bluetooth on"
+        case .poweredOff: radio = "Bluetooth off"
+        case .unauthorized: radio = "Bluetooth permission required"
+        case .unsupported: radio = "Bluetooth unsupported"
+        default: radio = "Bluetooth initializing"
+        }
+        return "\(radio) · \(isHIDServiceAdded ? "HID ready" : "HID waiting") · \(isAdvertising ? "Advertising" : "Not advertising") · \(input)" + (restoredSession ? " · Restored" : "") + (lastError.map { " · \($0)" } ?? "")
+    }
+
+    /// Explicitly refresh discovery and request a one-time service change only
+    /// when the saved host has not subscribed. This does not erase pairing.
+    public func recoverSavedConnection() {
+        start()
+        if refreshInputSubscriptions() { releaseAllInputs(); return }
+        guard state == .poweredOn, isHIDServiceAdded else { return }
+        pManager?.stopAdvertising()
+        isAdvertising = false
+        startAdvertisingNow()
+        serviceChangeTask?.cancel()
+        serviceChangedArmed = true
+        serviceChangeTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            self?._cycleServiceChangedIfUnsubscribed()
+        }
+    }
+
     /// An explicit recovery action; does not delete Bluetooth pairings.
     /// Only call when the user requests a restart of the local session.
     public func restartInputSession() {
@@ -181,6 +214,10 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     }
 
     private func _resetForRestart() {
+        serviceChangeTask?.cancel()
+        serviceChangeTask = nil
+        restoredSession = false
+        restoreNeedsRebuild = false
         profile.disconnect()
         pManager?.stopAdvertising()
         pManager = nil
@@ -246,14 +283,15 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     public func scheduleServiceChanged() {
         guard UserDefaults.standard.bool(forKey: HIDSettings.forceServiceChangedKey), !serviceChangedArmed else { return }
         serviceChangedArmed = true
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.serviceChangedGrace)
+        serviceChangeTask?.cancel()
+        serviceChangeTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: Self.serviceChangedGrace) } catch { return }
             self?._cycleServiceChangedIfUnsubscribed()
         }
     }
 
     private func _cycleServiceChangedIfUnsubscribed() {
-        guard state == .poweredOn, isHIDServiceAllowed, !isInputPaused, !hasInputSubscribers else { return }
+        guard state == .poweredOn, isHIDServiceAllowed, !isInputPaused, !refreshInputSubscriptions() else { return }
         _cycleServiceChanged()
     }
 
@@ -537,14 +575,83 @@ public final class HIDPeripheral: NSObject, ObservableObject {
 }
 
 extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
+    #if os(iOS)
+    public func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
+        // Adopt the original GATT objects instead of publishing duplicate HID services.
+        guard let services = dict[CBPeripheralManagerRestoredStateServicesKey] as? [CBMutableService],
+              !services.isEmpty else { return }
+        guard let hid = services.first(where: { $0.uuid == GATT.hidService }),
+              let battery = services.first(where: { $0.uuid == GATT.batteryService }),
+              let dis = services.first(where: { $0.uuid == GATT.deviceInformationService }),
+              let chars = hid.characteristics as? [CBMutableCharacteristic],
+              let batteryChars = battery.characteristics as? [CBMutableCharacteristic],
+              let level = batteryChars.first(where: { $0.uuid == GATT.batteryLevel }) else {
+            restoreNeedsRebuild = true
+            return
+        }
+        let restoredReports = chars.filter { $0.uuid == GATT.report }
+        // The original service builder publishes report characteristics in identity order.
+        guard restoredReports.count == identity.reports.count else {
+            restoreNeedsRebuild = true
+            return
+        }
+        var mapped: [HIDReport: CBMutableCharacteristic] = [:]
+        for (report, characteristic) in zip(identity.reports, restoredReports) {
+            if let descriptor = characteristic.descriptors?.first(where: { $0.uuid == GATT.reportReference }),
+               let bytes = descriptor.value as? Data, bytes != report.reference {
+                restoreNeedsRebuild = true
+                return
+            }
+            mapped[report] = characteristic
+        }
+        batteryServiceObj = battery
+        deviceInfoServiceObj = dis
+        hidServiceObj = hid
+        batteryLevelChar = level
+        charsByReport = mapped
+        bootMouseInputChar = chars.first { $0.uuid == GATT.bootMouseInputReport }
+        bootKeyboardInputChar = chars.first { $0.uuid == GATT.bootKeyboardInputReport }
+        bootKeyboardOutputChar = chars.first { $0.uuid == GATT.bootKeyboardOutputReport }
+        serviceChangedObj = services.first { $0.uuid != GATT.hidService && $0.uuid != GATT.batteryService && $0.uuid != GATT.deviceInformationService }
+        isHIDServiceAdded = true
+        restoredSession = true
+        serviceChangedArmed = true
+        cachedReports = identity.seedReports
+        pendingBroadcasts.removeAll()
+        isReadyToSendNotification = true
+        isAdvertising = peripheral.isAdvertising
+        _trace("Restored original HID service database")
+    }
+    #endif
+
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         state = peripheral.state
         _trace("CB state -> \(peripheral.state.rawValue)")
         if peripheral.state == .poweredOn, isHIDServiceAllowed {
-            if isHIDServiceAdded { startAdvertisingNow() } else { installServices() }
+            if restoreNeedsRebuild {
+                // Partial restoration: clear only our own published services once.
+                peripheral.stopAdvertising()
+                peripheral.removeAllServices()
+                isAdvertising = false
+                restoreNeedsRebuild = false
+                restoredSession = false
+                isHIDServiceAdded = false
+                batteryServiceObj = nil
+                deviceInfoServiceObj = nil
+                hidServiceObj = nil
+                serviceChangedObj = nil
+                serviceChangedArmed = false
+                charsByReport.removeAll()
+            }
+            if isHIDServiceAdded {
+                _ = refreshInputSubscriptions()
+                if peripheral.isAdvertising { isAdvertising = true } else { startAdvertisingNow() }
+            } else { installServices() }
         }
         if peripheral.state != .poweredOn {
             isAdvertising = false
+            serviceChangeTask?.cancel()
+            serviceChangeTask = nil
             pendingBroadcasts.removeAll()
             cachedReports = identity.seedReports
             isReadyToSendNotification = true
@@ -555,6 +662,7 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
             profile.disconnect()
             // Services need to be republished after the system Bluetooth stack resets.
             if peripheral.state == .resetting || peripheral.state == .poweredOff {
+                restoredSession = false
                 isHIDServiceAdded = false
                 batteryServiceObj = nil
                 deviceInfoServiceObj = nil

@@ -152,3 +152,7 @@ Bundling this software into closed-source commercial applications, proprietary p
 ## Version 0.5.3
 
 Unified scroll and pinch gestures without a map mode. No time-gated wheel throttling. Drag releases before two-finger scrolling. RGB-only full-screen wave, spectrum, pulse and steady effects with speed and touch glow controls. Background suspension retains HID services where possible; retries no longer repeatedly cycle the service database. Bluetooth pairing remains controlled by the host and iOS; reconnection is not guaranteed.
+
+## Version 0.5.4
+
+Sunset Beach theme with procedural animated ocean waves, golden reflection, and shoreline, with a separate animation toggle. Existing gesture and RGB code retained. Opt in to iOS peripheral state preservation/restoration and adopt restored GATT services when available; expose connection diagnostics and explicit saved-connection refresh. No pairing keys are deleted and no promise of force-quit or update recovery is made. Verify with the paired computer.

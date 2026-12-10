@@ -13,6 +13,7 @@ struct PocketMouseHome: View {
     @AppStorage("pocketmousePaletteV3") private var palette = PMPalette.lagoon
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("pmAnimateRGB") private var animateRGB = true
+    @AppStorage("pmAnimateBeach") private var animateBeach = true
     @State private var panel: Panel?
     @State private var scrollOffset: CGFloat = 0
     @State private var remainder: CGFloat = 0
@@ -69,6 +70,8 @@ struct PocketMouseHome: View {
                 LinearGradient(colors: [palette.background, palette.base], startPoint: .topLeading, endPoint: .bottomTrailing)
                 if palette == .rgb {
                     PMRGBLighting(effect: rgbEffect, speed: rgbSpeed, animated: animateRGB && !reduceMotion && phase == .active, border: false, touchAt: rgbTouch ? rgbTouchAt : nil)
+                } else if palette == .sunset {
+                    PMSunsetBeach(animated: animateBeach && !reduceMotion && phase == .active)
                 }
             }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -167,7 +170,7 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 10").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
+                Text("WIRELESS CONTROL / 11").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
             }
             Spacer(minLength: 0)
             if batteryLevel >= 0 {
@@ -215,6 +218,14 @@ struct PocketMouseHome: View {
             }.buttonStyle(.plain)
         }
         if recoveryTimedOut && !connected && !bluetooth.isInputPaused {
+            Text(bluetooth.connectionDiagnostic).font(.caption2.monospaced()).foregroundColor(palette.ink.opacity(0.7)).frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                resetDrag()
+                bluetooth.recoverSavedConnection()
+                retryGeneration += 1
+            } label: {
+                Label("Refresh saved connection", systemImage: "link").font(.caption.bold()).frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).foregroundColor(palette.accent)
             Button {
                 resetDrag()
                 bluetooth.restartInputSession()
@@ -237,7 +248,7 @@ struct PocketMouseHome: View {
         HStack(spacing: 9) {
             if leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragInProgress).opacity(dragInProgress ? 0.35 : 1) }
             ZStack {
-                RoundedRectangle(cornerRadius: 27).fill(LinearGradient(colors: [palette.surface, palette.background], startPoint: .topLeading, endPoint: .bottomTrailing))
+                RoundedRectangle(cornerRadius: 27).fill(LinearGradient(colors: [palette.surface, palette.background], startPoint: .topLeading, endPoint: .bottomTrailing)).opacity(palette == .sunset ? 0.48 : 1)
                 if palette == .rgb {
                     PMRGBLighting(effect: rgbEffect, speed: rgbSpeed, animated: animateRGB && !reduceMotion && phase == .active, border: true, touchAt: rgbTouch ? rgbTouchAt : nil)
                         .allowsHitTesting(false)
@@ -445,9 +456,11 @@ struct PocketMouseHome: View {
                                     .overlay {
                                         if item == .rgb {
                                             Circle().fill(AngularGradient(colors: PMRGBLighting.colors, center: .center))
+                                        } else if item == .sunset {
+                                            Circle().fill(LinearGradient(colors: [.orange, .pink, .purple, .teal], startPoint: .top, endPoint: .bottom))
                                         }
                                     }
-                                    Text(item == .rgb ? "RGB" : item.rawValue.capitalized).font(.subheadline.bold()).foregroundColor(item.ink)
+                                    Text(item == .rgb ? "RGB" : (item == .sunset ? "Sunset Beach" : item.rawValue.capitalized)).font(.subheadline.bold()).foregroundColor(item.ink)
                                     Spacer(minLength: 0)
                                     if palette == item { Image(systemName: "checkmark.circle.fill").foregroundColor(item.accent) }
                                 }.padding(12).background(item.surface, in: RoundedRectangle(cornerRadius: 13))
@@ -469,6 +482,13 @@ struct PocketMouseHome: View {
                             .allowsHitTesting(false)
                         Text("Choose flowing waves, rotating spectrum, gentle pulses or steady lighting. Reduce Motion is respected.").font(.caption).foregroundColor(.secondary)
                     }
+                    if palette == .sunset {
+                        Toggle("Animate ocean waves", isOn: $animateBeach)
+                        PMSunsetBeach(animated: animateBeach && !reduceMotion && phase == .active)
+                            .frame(height: 130).clipShape(RoundedRectangle(cornerRadius: 16))
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                        Text("A golden sunset and gentle rolling ocean waves. Reduce Motion is respected.").font(.caption).foregroundColor(.secondary)
+                    }
                     Text("POINTER SPEED").font(.caption.bold()).tracking(2)
                     Slider(value: $speed, in: AppSettings.pointerSensitivityRange)
                     Text("SCROLL SPEED").font(.caption.bold()).tracking(2)
@@ -484,10 +504,10 @@ struct PocketMouseHome: View {
                     Button("Refresh Bluetooth connection") {
                         resetDrag()
                         panel = nil
-                        bluetooth.start()
-                        bluetooth.retryInputConnection()
+                        bluetooth.recoverSavedConnection()
                         retryGeneration += 1
                     }
+                    Text(bluetooth.connectionDiagnostic).font(.caption2.monospaced()).foregroundColor(.secondary)
                     Button("Restart Bluetooth session") {
                         resetDrag()
                         panel = nil
@@ -508,7 +528,7 @@ struct PocketMouseHome: View {
                     Text("Bluetooth name: \(bluetooth.localName)").font(.subheadline)
                     Text("Backgrounding pauses control. Optional resume restarts advertising when you return; manual Pause stays paused. Pause before disconnecting from your computer.").font(.caption).foregroundColor(.secondary)
                     Link("Source code & original project attribution", destination: URL(string: "https://github.com/josephgonzales431-netizen/PocketMouse")!).font(.footnote)
-                    Text("PocketMouse 0.5.3 · Personal test build").font(.caption2).foregroundColor(.secondary)
+                    Text("PocketMouse 0.5.4 · Personal test build").font(.caption2).foregroundColor(.secondary)
                 }.padding(22)
             }
             .navigationTitle("Preferences").navigationBarTitleDisplayMode(.inline)
@@ -518,7 +538,7 @@ struct PocketMouseHome: View {
 }
 
 private enum PMPalette: String, CaseIterable {
-    case lagoon, ember, ultraviolet, rose, arctic, light, rgb
+    case lagoon, ember, ultraviolet, rose, arctic, light, rgb, sunset
     var scheme: ColorScheme { self == .light ? .light : .dark }
     var ink: Color { self == .light ? Color(red: 0.08, green: 0.14, blue: 0.22) : .white }
     var buttonInk: Color { self == .light ? .white : .black }
@@ -533,6 +553,7 @@ private enum PMPalette: String, CaseIterable {
         case .arctic: return Color(red: 0.48, green: 0.79, blue: 1)
         case .light: return Color(red: 0.06, green: 0.34, blue: 0.73)
         case .rgb: return Color(red: 0.72, green: 0.83, blue: 1)
+        case .sunset: return Color(red: 1, green: 0.77, blue: 0.47)
         }
     }
     var background: Color {
@@ -544,6 +565,7 @@ private enum PMPalette: String, CaseIterable {
         case .arctic: return Color(red: 0.065, green: 0.14, blue: 0.27)
         case .light: return Color(red: 0.94, green: 0.97, blue: 1)
         case .rgb: return Color(red: 0.055, green: 0.06, blue: 0.10)
+        case .sunset: return Color(red: 0.12, green: 0.12, blue: 0.24)
         }
     }
     var surface: Color {
@@ -555,6 +577,85 @@ private enum PMPalette: String, CaseIterable {
         case .arctic: return Color(red: 0.14, green: 0.25, blue: 0.42)
         case .light: return Color(red: 0.86, green: 0.92, blue: 0.99)
         case .rgb: return Color(red: 0.10, green: 0.11, blue: 0.17)
+        case .sunset: return Color(red: 0.11, green: 0.18, blue: 0.26)
+        }
+    }
+}
+
+// Render only the decorative scene; the touchpad remains a separate view.
+private struct PMSunsetBeach: View {
+    let animated: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animated)) { timeline in
+            Canvas { context, size in
+                let w = size.width, h = size.height
+                let t = animated ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 120) : 0
+                let sky = Path(CGRect(origin: .zero, size: size))
+                context.fill(sky, with: .linearGradient(Gradient(colors: [
+                    Color(red: 0.13, green: 0.10, blue: 0.30),
+                    Color(red: 0.43, green: 0.20, blue: 0.39),
+                    Color(red: 0.93, green: 0.43, blue: 0.31),
+                    Color(red: 1, green: 0.67, blue: 0.38),
+                    Color(red: 0.20, green: 0.35, blue: 0.44),
+                    Color(red: 0.06, green: 0.16, blue: 0.25)
+                ]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+                let horizon = h * 0.53
+                let radius = min(w * 0.145, h * 0.13)
+                let sunCenter = CGPoint(x: w * 0.69, y: horizon - radius * 0.32)
+                let sun = Path(ellipseIn: CGRect(x: sunCenter.x - radius, y: sunCenter.y - radius, width: radius * 2, height: radius * 2))
+                context.fill(sun, with: .linearGradient(Gradient(colors: [Color(red: 1, green: 0.92, blue: 0.62), .orange]), startPoint: CGPoint(x: 0, y: sunCenter.y-radius), endPoint: CGPoint(x: 0, y: sunCenter.y+radius)))
+                let water = Path(CGRect(x: 0, y: horizon, width: w, height: h-horizon))
+                context.fill(water, with: .linearGradient(Gradient(colors: [
+                    Color(red: 0.25, green: 0.39, blue: 0.49),
+                    Color(red: 0.09, green: 0.35, blue: 0.42),
+                    Color(red: 0.04, green: 0.19, blue: 0.27)
+                ]), startPoint: CGPoint(x: 0, y: horizon), endPoint: CGPoint(x: 0, y: h)))
+                // Short golden reflections ripple across the water below the sun.
+                for i in 0..<15 {
+                    let f = Double(i) / 15
+                    let y = horizon + CGFloat(f) * h * 0.36
+                    let width = w * CGFloat(0.05 + 0.25 * f) * CGFloat(0.75 + 0.25 * sin(t * 1.6 + f * 12))
+                    let x = sunCenter.x + CGFloat(sin(t * 0.8 + f * 8)) * w * 0.035
+                    let reflection = Path(roundedRect: CGRect(x: x-width/2, y: y, width: width, height: max(1, h*0.003)), cornerRadius: 2)
+                    context.fill(reflection, with: .color(Color.orange.opacity(0.25 + 0.25 * (1-f))))
+                }
+                for layer in 0..<5 {
+                    let f = CGFloat(layer) / 4
+                    let level = horizon + h * (0.045 + f * 0.40)
+                    let amplitude = h * (0.005 + f * 0.014)
+                    let phase = t * (0.65 + Double(layer) * 0.12) + Double(layer) * 1.7
+                    var crest = Path()
+                    var fill = Path()
+                    for i in 0...64 {
+                        let x = CGFloat(i) / 64 * w
+                        let angle = Double(i) / 64 * Double.pi * (3 + Double(layer) * 0.4) + phase
+                        let y = level + amplitude * CGFloat(sin(angle) + 0.26 * sin(angle * 2.1 - phase))
+                        if i == 0 { crest.move(to: CGPoint(x: x, y: y)); fill.move(to: CGPoint(x: x, y: y)) }
+                        else { crest.addLine(to: CGPoint(x: x, y: y)); fill.addLine(to: CGPoint(x: x, y: y)) }
+                    }
+                    fill.addLine(to: CGPoint(x: w, y: h))
+                    fill.addLine(to: CGPoint(x: 0, y: h))
+                    fill.closeSubpath()
+                    context.fill(fill, with: .color(Color(red: 0.04, green: 0.22 + Double(f) * 0.12, blue: 0.31).opacity(0.36)))
+                    context.stroke(crest, with: .color(Color(red: 0.80, green: 0.93, blue: 0.90).opacity(0.25 + Double(f) * 0.31)), lineWidth: 0.8 + f * 1.7)
+                }
+                // Thin, breathing shoreline and foam.
+                let shore = h * 0.94 + CGFloat(sin(t * 0.65)) * h * 0.012
+                var sand = Path()
+                sand.move(to: CGPoint(x: 0, y: shore))
+                sand.addQuadCurve(to: CGPoint(x: w, y: shore-h*0.035), control: CGPoint(x: w*0.48, y: shore+h*0.035))
+                sand.addLine(to: CGPoint(x: w, y: h))
+                sand.addLine(to: CGPoint(x: 0, y: h))
+                sand.closeSubpath()
+                context.fill(sand, with: .color(Color(red: 0.68, green: 0.43, blue: 0.30).opacity(0.78)))
+                var foam = Path()
+                foam.move(to: CGPoint(x: 0, y: shore))
+                foam.addQuadCurve(to: CGPoint(x: w, y: shore-h*0.035), control: CGPoint(x: w*0.48, y: shore+h*0.035))
+                context.stroke(foam, with: .color(Color.white.opacity(0.56)), lineWidth: 2)
+                // Keep text and controls legible over the scenery.
+                context.fill(sky, with: .color(Color.black.opacity(0.22)))
+            }
         }
     }
 }
