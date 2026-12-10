@@ -22,7 +22,11 @@ struct PocketMouseHome: View {
     @AppStorage("pmAutoResume") private var autoResume = true
     @AppStorage("pmMonitorConnection") private var monitorConnection = true
     @AppStorage("pmHaptics") private var haptics = true
-    @AppStorage("pmWorkMode") private var workMode = false
+    @AppStorage("pmPinchZoom") private var pinchZoom = true
+    @AppStorage("pmRGBEffect") private var rgbEffect = PMRGBEffect.wave
+    @AppStorage("pmRGBSpeed") private var rgbSpeed = PMRGBSpeed.normal
+    @AppStorage("pmRGBTouch") private var rgbTouch = true
+    @State private var rgbTouchAt: Date?
     @AppStorage("pmTutorialSeen") private var tutorialSeen = false
     @State private var resumeAfterBackground = false
     @State private var retryGeneration = 0
@@ -48,7 +52,7 @@ struct PocketMouseHome: View {
                 if geo.size.width > geo.size.height {
                     HStack(spacing: 12) {
                         trackpad
-                        VStack(spacing: 9) { connection; clicks; tools; if workMode { mapTools } }
+                        VStack(spacing: 9) { connection; clicks; tools }
                             .frame(width: geo.size.width * 0.38)
                     }
                 } else {
@@ -56,12 +60,18 @@ struct PocketMouseHome: View {
                     trackpad
                     clicks
                     tools
-                    if workMode { mapTools }
                 }
             }
             .padding(16)
         }
-        .background(LinearGradient(colors: [palette.background, palette.base], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
+        .background {
+            ZStack {
+                LinearGradient(colors: [palette.background, palette.base], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if palette == .rgb {
+                    PMRGBLighting(effect: rgbEffect, speed: rgbSpeed, animated: animateRGB && !reduceMotion && phase == .active, border: false, touchAt: rgbTouch ? rgbTouchAt : nil)
+                }
+            }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }
         .foregroundColor(palette.ink)
         .preferredColorScheme(palette.scheme)
         .tint(palette.accent)
@@ -76,7 +86,7 @@ struct PocketMouseHome: View {
         .alert("Pair your computer", isPresented: $help) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Keep PocketMouse open. If your computer still shows Connected but the app does not, disconnect and reconnect PocketMouse in your computer’s Bluetooth settings. Only forget and pair again if reconnecting fails. Pause control before disconnecting.")
+            Text("Keep PocketMouse open. If your computer still shows Connected but the app does not, disconnect and reconnect PocketMouse in your computer’s Bluetooth settings. Try Refresh Bluetooth connection in Preferences before restarting the Bluetooth session. Forget and pair again only as a last resort. Pause control before disconnecting.")
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -112,7 +122,7 @@ struct PocketMouseHome: View {
                 }
                 healthyChecks = 0
                 misses += 1
-                if misses <= 3 || (monitorConnection && misses % 6 == 0) {
+                if misses == 1 || misses == 3 || (monitorConnection && misses % 6 == 0) {
                     bluetooth.retryInputConnection()
                 }
                 if misses >= 3 { recoveryTimedOut = true }
@@ -128,7 +138,7 @@ struct PocketMouseHome: View {
                 bluetooth.releaseAllInputs()
                 if value == .background {
                     resumeAfterBackground = autoResume && !bluetooth.isInputPaused
-                    bluetooth.stop()
+                    if resumeAfterBackground { bluetooth.suspendInputs() } else { bluetooth.stop() }
                 }
             } else {
                 if resumeAfterBackground {
@@ -157,7 +167,7 @@ struct PocketMouseHome: View {
                 .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 3) {
                 Text("pocketmouse").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
-                Text("WIRELESS CONTROL / 07").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
+                Text("WIRELESS CONTROL / 10").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1).foregroundColor(palette.ink.opacity(0.55))
             }
             Spacer(minLength: 0)
             if batteryLevel >= 0 {
@@ -225,11 +235,11 @@ struct PocketMouseHome: View {
 
     private var trackpad: some View {
         HStack(spacing: 9) {
-            if leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragMode && !dragInProgress).opacity(dragMode || dragInProgress ? 0.35 : 1) }
+            if leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragInProgress).opacity(dragInProgress ? 0.35 : 1) }
             ZStack {
                 RoundedRectangle(cornerRadius: 27).fill(LinearGradient(colors: [palette.surface, palette.background], startPoint: .topLeading, endPoint: .bottomTrailing))
                 if palette == .rgb {
-                    PMRGBBorder(animated: animateRGB && !reduceMotion && phase == .active)
+                    PMRGBLighting(effect: rgbEffect, speed: rgbSpeed, animated: animateRGB && !reduceMotion && phase == .active, border: true, touchAt: rgbTouch ? rgbTouchAt : nil)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 } else {
@@ -238,7 +248,7 @@ struct PocketMouseHome: View {
                 VStack(spacing: 9) {
                     Image(systemName: dragMode ? "hand.point.up.left.fill" : "hand.draw").font(.system(size: 36, weight: .light)).foregroundColor(palette.accent)
                     Text(dragMode || dragInProgress ? "DRAG MODE" : "TRACKPAD").font(.system(size: 12, weight: .bold, design: .monospaced)).tracking(2.5)
-                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (workMode ? "Two-finger swipe or pinch to zoom" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll"))).font(.caption2).foregroundColor(palette.ink.opacity(0.65)).multilineTextAlignment(.center)
+                    Text(dragMode || dragInProgress ? "Slide to drag · Lift to release" : (quickDrag ? "Swipe · Tap · Double tap & hold to drag" : "Swipe · Tap · Two-finger scroll")).font(.caption2).foregroundColor(palette.ink.opacity(0.65)).multilineTextAlignment(.center)
                 }.allowsHitTesting(false)
                 TouchpadView(moveSensitivity: speed, scrollSensitivity: scrollSpeed,
                     onMove: { dx, dy in if ready && !dragInProgress { hid.move(dx: dx, dy: dy) } },
@@ -247,8 +257,9 @@ struct PocketMouseHome: View {
                     onRightClick: { if ready { Haptics.tap(); hid.click(.right) } },
                     dragMode: dragMode,
                     quickDrag: quickDrag,
-                    mapZoom: workMode,
+                    pinchZoom: pinchZoom,
                     inputEnabled: ready && panel == nil,
+                    onTouchStart: { if palette == .rgb && rgbTouch && !reduceMotion { rgbTouchAt = Date() } },
                     onDragReport: { held, dx, dy in
                         if held {
                             guard ready, panel == nil, !bluetooth.isInputPaused else { return }
@@ -261,7 +272,7 @@ struct PocketMouseHome: View {
                     })
                     .allowsHitTesting(ready)
             }
-            if !leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragMode && !dragInProgress).opacity(dragMode || dragInProgress ? 0.35 : 1) }
+            if !leftHanded { scrollStrip.frame(width: 53).allowsHitTesting(!dragInProgress).opacity(dragInProgress ? 0.35 : 1) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .opacity(ready ? 1 : 0.52)
@@ -285,8 +296,8 @@ struct PocketMouseHome: View {
                     guard ready, !dragInProgress else { return }
                     let delta = value.translation.height - scrollOffset
                     scrollOffset = value.translation.height
-                    remainder -= delta * scrollSpeed / (workMode ? 20 : 12)
-                    let steps = max(-1, min(1, HIDInput.clamp(remainder)))
+                    remainder -= delta * scrollSpeed / 10
+                    let steps = max(-4, min(4, HIDInput.clamp(remainder)))
                     if steps != 0 { remainder = max(-1, min(1, remainder - CGFloat(steps))); hid.scroll(steps) }
                 }
                 .onEnded { _ in scrollOffset = 0; remainder = 0 })
@@ -349,7 +360,6 @@ struct PocketMouseHome: View {
         HStack(spacing: 7) {
             tool("Type", "keyboard") { panel = .keyboard }
             tool("Media", "play.rectangle") { panel = .media }
-            tool(workMode ? "Map on" : "Map", "map") { workMode.toggle() }
             Button {
                 resetDrag()
                 resumeAfterBackground = false
@@ -376,23 +386,6 @@ struct PocketMouseHome: View {
             .frame(maxWidth: .infinity).frame(height: 51)
             .background(palette.card, in: RoundedRectangle(cornerRadius: 15))
         }.buttonStyle(.plain).disabled(!ready || dragMode || dragInProgress).opacity(ready && !dragMode && !dragInProgress ? 1 : 0.46)
-    }
-
-    private var mapTools: some View {
-        HStack(spacing: 7) {
-            Button {
-                guard ready, !dragInProgress else { return }
-                if dragMode { resetDrag() } else { dragMode = true }
-            } label: {
-                Label(dragMode ? "Stop pan" : "Pan map", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
-                    .font(.caption.bold()).frame(maxWidth: .infinity).frame(height: 44)
-                    .foregroundColor(dragMode ? palette.buttonInk : palette.accent)
-                    .background(dragMode ? palette.accent : palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-            }.buttonStyle(.plain).disabled(!ready || dragInProgress)
-            tool("Zoom +", "plus.magnifyingglass") { hid.scroll(1) }
-            tool("Zoom −", "minus.magnifyingglass") { hid.scroll(-1) }
-        }
-        .accessibilityHint("Zoom sends mouse wheel steps to the map under your computer cursor. Turn pan mode off first.")
     }
 
     private var mediaPanel: some View {
@@ -427,7 +420,7 @@ struct PocketMouseHome: View {
                     Label("Swipe with one finger to move. Tap once to click.", systemImage: "hand.draw")
                     Label("Swipe with two fingers to scroll. Tap with two fingers to right-click.", systemImage: "arrow.up.and.down")
                     Label("Tap, then touch again quickly and hold while sliding to drag. Lift to release. You can also use the Drag button.", systemImage: "hand.point.up.left")
-                    Label("Map mode supports two-finger swipes and pinches as mouse-wheel zoom. Position the pointer over the map first. A double tap and hold sends a drag, not a double-click.", systemImage: "map")
+                    Label("Swipe with two fingers to scroll or pinch to zoom over a map. Double tap and hold to drag. No separate map mode.", systemImage: "map")
                     Label("Reset releases inputs and pauses control. Use Pause before disconnecting.", systemImage: "exclamationmark.shield")
                     Button { panel = nil } label: {
                         Text("Got it").font(.headline).frame(maxWidth: .infinity).padding(12)
@@ -451,7 +444,7 @@ struct PocketMouseHome: View {
                                     Circle().fill(item.accent).frame(width: 24, height: 24)
                                     .overlay {
                                         if item == .rgb {
-                                            Circle().fill(AngularGradient(colors: PMRGBBorder.colors, center: .center))
+                                            Circle().fill(AngularGradient(colors: PMRGBLighting.colors, center: .center))
                                         }
                                     }
                                     Text(item == .rgb ? "RGB" : item.rawValue.capitalized).font(.subheadline.bold()).foregroundColor(item.ink)
@@ -463,7 +456,18 @@ struct PocketMouseHome: View {
                     }
                     if palette == .rgb {
                         Toggle("Animated RGB lighting", isOn: $animateRGB)
-                        Text("Slowly rotating color lighting. Reduce Motion is respected.").font(.caption).foregroundColor(.secondary)
+                        Picker("Lighting effect", selection: $rgbEffect) {
+                            ForEach(PMRGBEffect.allCases, id: \.self) { effect in Text(effect.rawValue).tag(effect) }
+                        }
+                        Picker("Lighting speed", selection: $rgbSpeed) {
+                            ForEach(PMRGBSpeed.allCases, id: \.self) { speed in Text(speed.rawValue).tag(speed) }
+                        }
+                        Toggle("Touch-reactive glow", isOn: $rgbTouch)
+                        PMRGBLighting(effect: rgbEffect, speed: rgbSpeed, animated: animateRGB && !reduceMotion && phase == .active, border: false, touchAt: nil)
+                            .frame(height: 80).clipShape(RoundedRectangle(cornerRadius: 16))
+                            .background(Color.black, in: RoundedRectangle(cornerRadius: 16))
+                            .allowsHitTesting(false)
+                        Text("Choose flowing waves, rotating spectrum, gentle pulses or steady lighting. Reduce Motion is respected.").font(.caption).foregroundColor(.secondary)
                     }
                     Text("POINTER SPEED").font(.caption.bold()).tracking(2)
                     Slider(value: $speed, in: AppSettings.pointerSensitivityRange)
@@ -477,6 +481,13 @@ struct PocketMouseHome: View {
                     Toggle("Resume on return to app", isOn: $autoResume)
                     Toggle("Keep connection monitored", isOn: $monitorConnection)
                     Text("Checks Bluetooth while the app is open and retries if the connection drops. Does not move the computer cursor.").font(.caption).foregroundColor(.secondary)
+                    Button("Refresh Bluetooth connection") {
+                        resetDrag()
+                        panel = nil
+                        bluetooth.start()
+                        bluetooth.retryInputConnection()
+                        retryGeneration += 1
+                    }
                     Button("Restart Bluetooth session") {
                         resetDrag()
                         panel = nil
@@ -485,7 +496,8 @@ struct PocketMouseHome: View {
                     }
                     Toggle("Left-handed layout", isOn: $leftHanded)
                     Toggle("Haptic feedback", isOn: $haptics)
-                    Toggle("Map tools", isOn: $workMode)
+                    Toggle("Pinch to zoom", isOn: $pinchZoom)
+                    Text("Pinching sends mouse-wheel steps. Turn off for standard two-finger scrolling.").font(.caption).foregroundColor(.secondary)
                     Button("Show getting started guide") {
                         panel = nil
                         Task { @MainActor in
@@ -496,7 +508,7 @@ struct PocketMouseHome: View {
                     Text("Bluetooth name: \(bluetooth.localName)").font(.subheadline)
                     Text("Backgrounding pauses control. Optional resume restarts advertising when you return; manual Pause stays paused. Pause before disconnecting from your computer.").font(.caption).foregroundColor(.secondary)
                     Link("Source code & original project attribution", destination: URL(string: "https://github.com/josephgonzales431-netizen/PocketMouse")!).font(.footnote)
-                    Text("PocketMouse 0.5.2 · Personal test build").font(.caption2).foregroundColor(.secondary)
+                    Text("PocketMouse 0.5.3 · Personal test build").font(.caption2).foregroundColor(.secondary)
                 }.padding(22)
             }
             .navigationTitle("Preferences").navigationBarTitleDisplayMode(.inline)
@@ -547,17 +559,50 @@ private enum PMPalette: String, CaseIterable {
     }
 }
 
-private struct PMRGBBorder: View {
+private enum PMRGBEffect: String, CaseIterable {
+    case wave = "Wave", spectrum = "Spectrum", pulse = "Pulse", steady = "Steady"
+}
+private enum PMRGBSpeed: String, CaseIterable {
+    case slow = "Slow", normal = "Normal", fast = "Fast"
+    var period: Double {
+        switch self { case .slow: return 14; case .normal: return 8; case .fast: return 4 }
+    }
+}
+private struct PMRGBLighting: View {
+    let effect: PMRGBEffect
+    let speed: PMRGBSpeed
     let animated: Bool
+    let border: Bool
+    let touchAt: Date?
     static let colors: [Color] = [.pink, .purple, .blue, .cyan, .green, .yellow, .orange, .pink]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animated)) { context in
-            let angle = animated ? (context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9) * 360 : 0
-            let gradient = AngularGradient(gradient: Gradient(colors: Self.colors), center: .center, angle: .degrees(angle))
-            ZStack {
-                RoundedRectangle(cornerRadius: 27).strokeBorder(gradient, lineWidth: 5).blur(radius: 7).opacity(0.52)
-                RoundedRectangle(cornerRadius: 27).strokeBorder(gradient, lineWidth: 2.5)
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animated || effect == .steady)) { context in
+            let time = animated && effect != .steady ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: speed.period) / speed.period : 0
+            let shift = sin(time * 2 * Double.pi) * 0.45
+            let pulse = 0.58 + 0.32 * (0.5 + 0.5 * sin(time * 2 * Double.pi))
+            let glow = animated && effect != .steady ? max(0, min(1, 1 - context.date.timeIntervalSince(touchAt ?? .distantPast) / 0.7)) : 0
+            let rainbow = AngularGradient(gradient: Gradient(colors: Self.colors), center: .center, angle: .degrees(time * 360))
+            let wave = LinearGradient(colors: Self.colors, startPoint: UnitPoint(x: -0.3 + shift, y: 0), endPoint: UnitPoint(x: 1.3 + shift, y: 1))
+            let color = Color(hue: time, saturation: 0.8, brightness: 0.95)
+            if border {
+                ZStack {
+                    if effect == .wave {
+                        RoundedRectangle(cornerRadius: 27).strokeBorder(wave, lineWidth: 3)
+                    } else if effect == .pulse {
+                        RoundedRectangle(cornerRadius: 27).strokeBorder(color.opacity(pulse), lineWidth: 3)
+                    } else {
+                        RoundedRectangle(cornerRadius: 27).strokeBorder(rainbow, lineWidth: 3)
+                    }
+                    RoundedRectangle(cornerRadius: 27).strokeBorder(Color.white.opacity(glow * 0.35), lineWidth: 5)
+                }
+            } else {
+                ZStack {
+                    if effect == .wave { wave.opacity(0.23) }
+                    else if effect == .pulse { color.opacity(pulse * 0.23) }
+                    else { rainbow.opacity(0.20) }
+                    Color.white.opacity(glow * 0.08)
+                }
             }
         }
     }

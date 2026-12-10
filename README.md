@@ -148,3 +148,7 @@ This Bluetooth HID stack is manually developed over weeks of working around a li
 [AGPL-3.0-only](LICENSE). Commercial license is available upon request.
 
 Bundling this software into closed-source commercial applications, proprietary products, or App Store distributions without an explicit commercial license is copyright infringement.
+
+## Version 0.5.3
+
+Unified scroll and pinch gestures without a map mode. No time-gated wheel throttling. Drag releases before two-finger scrolling. RGB-only full-screen wave, spectrum, pulse and steady effects with speed and touch glow controls. Background suspension retains HID services where possible; retries no longer repeatedly cycle the service database. Bluetooth pairing remains controlled by the host and iOS; reconnection is not guaranteed.

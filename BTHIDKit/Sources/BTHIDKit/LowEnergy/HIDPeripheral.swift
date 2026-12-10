@@ -54,7 +54,7 @@ public final class HIDPeripheral: NSObject, ObservableObject {
     private var batteryLevelChar: CBMutableCharacteristic?
     private var serviceChangedObj: CBMutableService?
     private var serviceChangedArmed = false
-    private static let serviceChangedGrace: UInt64 = 2_000_000_000
+    private static let serviceChangedGrace: UInt64 = 10_000_000_000
 
     /// replayed on reads + new subscriptions
     private var cachedReports: [UInt8: Data]
@@ -91,6 +91,12 @@ public final class HIDPeripheral: NSObject, ObservableObject {
                 installServices()
             }
         }
+    }
+
+    /// Preserve the service database while temporarily suspending controls.
+    public func suspendInputs() {
+        isInputPaused = true
+        releaseAllInputs()
     }
 
     public func stop() {
@@ -141,12 +147,11 @@ public final class HIDPeripheral: NSObject, ObservableObject {
             installServices()
             return
         }
-        pManager?.stopAdvertising()
-        isAdvertising = false
-        startAdvertisingNow()
-        // A service change can prompt a host with a cached GATT database to rediscover services.
-        serviceChangedArmed = false
-        scheduleServiceChanged()
+        // Avoid changing the host's cached service handles on every retry.
+        if pManager?.isAdvertising != true {
+            isAdvertising = false
+            startAdvertisingNow()
+        }
     }
 
     /// An explicit recovery action; does not delete Bluetooth pairings.
@@ -646,7 +651,6 @@ extension HIDPeripheral: @preconcurrency CBPeripheralManagerDelegate {
             centralObjects.removeValue(forKey: central.identifier)
             inactiveCentrals.remove(central.identifier)
             connectedCentrals.remove(central.identifier)
-            serviceChangedArmed = false
         } else {
             subscribedCentrals[central.identifier] = chars
         }
